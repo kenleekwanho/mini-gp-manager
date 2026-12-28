@@ -1,0 +1,10 @@
+{
+  "name": "Mini GP Manager - Q版F1車隊領隊",
+  "short_name": "MiniGP",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0e14",
+  "theme_color": "#ff1e3c",
+  "description": "Q版 F1 賽車車隊領隊育成與即時進站策略手機遊戲"
+}
