@@ -1,7 +1,7 @@
 // 視覺優先（Visual-First）六大賽車部件 × 三階段雙取向研發車庫介面
 
 import {
-  getPlayerDrivers, getTeamCarOverall, getPlayerPitStopTime,
+  getCurrentRound, getPlayerDrivers, getTeamCarOverall, getPlayerPitStopTime,
   getGridAverageMetrics, getEngineerByRole, saveGameState
 } from '../state.js';
 import {
@@ -10,7 +10,10 @@ import {
 } from '../engine/development.js';
 import { FACILITIES_DATA } from '../data/sponsors.js';
 import { LIVERY_PATTERNS, COLOR_SWATCHES, getTeamPerformanceMetrics } from '../data/teams.js';
-import { UPGRADE_COMPONENTS, getComponentHighestStage, findUpgradeOption } from '../data/upgrades.js';
+import {
+  UPGRADE_COMPONENTS, getComponentHighestStage, findUpgradeOption,
+  evaluateCarSetupSynergy
+} from '../data/upgrades.js';
 import { renderChibiCarGarageSVG, renderCarHexRadarSVG } from '../art/chibiCarSvg.js';
 import { renderPartThumbnailSVG, renderFacilityIllustrationSVG } from '../art/partThumbSvg.js';
 import { renderEngineerAvatarSVG } from '../art/chibiPortraitSvg.js';
@@ -19,7 +22,34 @@ import { sfx } from '../art/audio.js';
 let previewTyre = 'S';
 let garageSubTab = 'rd'; // 'rd' | 'paint' | 'fac'
 let selectedCompId = 'frontWing'; // chassis | frontWing | rearWing | sidepods | floor | suspension
-let showRadarInShowcase = false;
+let showRadarInShowcase = true; // Default ON in R&D tab so hexagon upgrade preview is immediately intuitive!
+let previewOption = null; // { compId, optId }
+
+function buildPreviewTeamState(state, compId, optId) {
+  const upgrades = ensureUpgradesState(state);
+  const clonedUpg = {};
+  for (const [k, v] of Object.entries(upgrades)) {
+    clonedUpg[k] = { unlocked: [...(v.unlocked || [])], equipped: v.equipped };
+  }
+  if (!clonedUpg[compId]) clonedUpg[compId] = { unlocked: [], equipped: null };
+  clonedUpg[compId].equipped = optId;
+  return { ...state.playerTeam, upgrades: clonedUpg };
+}
+
+function resolveDefaultPreviewOption(state, upgrades, compId) {
+  if (previewOption && previewOption.compId === compId) {
+    const exists = findUpgradeOption(compId, previewOption.optId);
+    if (exists) return previewOption;
+  }
+  const activeForComp = state.activeProjects?.find(p => p.compId === compId);
+  if (activeForComp?.optId) return { compId, optId: activeForComp.optId };
+  const comp = UPGRADE_COMPONENTS.find(c => c.id === compId) || UPGRADE_COMPONENTS[0];
+  const nextStage = Math.min(3, getComponentHighestStage(upgrades, comp.id) + 1);
+  const stObj = comp.stages.find(s => s.stage === nextStage) || comp.stages[0];
+  const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
+  const candidate = stObj.options.find(o => o.id !== rec.equipped) || stObj.options[0];
+  return candidate ? { compId: comp.id, optId: candidate.id } : null;
+}
 
 const BONUS_CHIPS = {
   topSpeed: { icon: '⚡', color: '#ff6b81' },
@@ -46,27 +76,63 @@ export function renderGarage(container, state, actions) {
   const maxSlots = getMaxConcurrentProjects(state);
   const myMetrics = getTeamPerformanceMetrics(state.playerTeam);
   const gridAvg = getGridAverageMetrics(state);
+  const nextCircuit = getCurrentRound(state);
+  const curSynergy = evaluateCarSetupSynergy(state.playerTeam, nextCircuit, myMetrics);
+
+  // Determine live Hexagon Upgrade Preview target (when in R&D tab)
+  const activePreview = garageSubTab === 'rd' ? resolveDefaultPreviewOption(state, upgrades, selectedCompId) : null;
+  let previewMetrics = null;
+  let previewSynergy = null;
+  let previewLabel = '';
+  if (activePreview) {
+    const found = findUpgradeOption(activePreview.compId, activePreview.optId);
+    const isAlreadyEquipped = upgrades[activePreview.compId]?.equipped === activePreview.optId;
+    if (found && !isAlreadyEquipped) {
+      const simTeam = buildPreviewTeamState(state, activePreview.compId, activePreview.optId);
+      previewMetrics = getTeamPerformanceMetrics(simTeam);
+      previewSynergy = evaluateCarSetupSynergy(simTeam, nextCircuit, previewMetrics);
+      previewLabel = `${found.comp.icon}${found.opt.name}`;
+    }
+  }
+
+  const displayRadar = garageSubTab === 'paint' ? false : showRadarInShowcase;
+  const synColor = curSynergy.matchTier === 'perfect' ? '#22e584'
+    : curSynergy.matchTier === 'mismatch' ? '#ff6b81'
+      : curSynergy.matchTier === 'good' ? '#00e5ff' : '#94a3b8';
+  const synDeltaTxt = curSynergy.lapDeltaSec === 0
+    ? '±0.0s/圈'
+    : `${curSynergy.lapDeltaSec > 0 ? '+' : ''}${curSynergy.lapDeltaSec.toFixed(2)}s/圈`;
+  const prevDeltaDiff = previewSynergy && Math.abs(previewSynergy.lapDeltaSec - curSynergy.lapDeltaSec) >= 0.03
+    ? ` → <strong style="color:${previewSynergy.lapDeltaSec < curSynergy.lapDeltaSec ? '#22e584' : '#ff6b81'};">${previewSynergy.lapDeltaSec > 0 ? '+' : ''}${previewSynergy.lapDeltaSec.toFixed(2)}s/圈</strong>`
+    : '';
 
   container.innerHTML = `
     <div class="page-scroll" style="gap:9px;">
-      <!-- 精簡互動展示台：Q版實車 ↔ 六維性能雷達 -->
+      <!-- 精簡互動展示台：六維升級預覽雷達 ↔ Q版實車 + 下一站賽道契合加乘 -->
       <div class="car-showcase-box" style="gap:5px; padding:9px 10px;">
         <div class="row-between" style="width:100%;">
           <div class="row" style="gap:5px;">
-            <span class="badge badge-cyan mono">OVR ${getTeamCarOverall(state.playerTeam)}</span>
+            <span class="badge badge-cyan mono">OVR ${getTeamCarOverall(state.playerTeam)}${previewMetrics && previewMetrics.overall !== myMetrics.overall ? ` <span style="color:${previewMetrics.overall > myMetrics.overall ? '#22e584' : '#ff6b81'};">→${previewMetrics.overall}</span>` : ''}</span>
             <span class="badge badge-gold mono">🔧 ${getPlayerPitStopTime(state)}s</span>
           </div>
-          <button id="btn-toggle-radar" class="spd-btn ${showRadarInShowcase ? 'toggle-on' : ''}" style="padding:4px 8px;">
-            ${showRadarInShowcase ? '🏎️ 看實車' : '📊 六維雷達'}
+          <button id="btn-toggle-radar" class="spd-btn ${displayRadar ? 'toggle-on' : ''}" style="padding:4px 8px;">
+            ${displayRadar ? '🏎️ 看實車' : '📊 六維雷達'}
           </button>
         </div>
 
-        ${showRadarInShowcase ? `
-          <div style="width:100%; padding:2px 0;">
-            ${renderCarHexRadarSVG(myMetrics, { size: 196, color: state.playerTeam.colors.accent || '#00e5ff', benchmark: gridAvg })}
-            <div class="row" style="justify-content:center; gap:12px; font-size:10px;">
-              <span class="text-cyan">● 我方戰車</span>
-              <span class="text-gold">┄ 聯盟均值</span>
+        ${displayRadar ? `
+          <div style="width:100%; padding:1px 0;">
+            ${renderCarHexRadarSVG(myMetrics, {
+              size: 204,
+              color: state.playerTeam.colors.accent || '#00e5ff',
+              benchmark: gridAvg,
+              previewMetrics,
+              highlightAxes: curSynergy.trackProfile.targetAxes
+            })}
+            <div class="row" style="justify-content:center; gap:10px; font-size:9.5px; flex-wrap:wrap;">
+              <span class="text-cyan">● 現況</span>
+              ${previewMetrics ? `<span style="color:#22e584; font-weight:800;">┄ 預覽：${previewLabel}</span>` : ''}
+              <span class="text-gold">★ 下一站關鍵項</span>
             </div>
           </div>
         ` : `
@@ -91,6 +157,18 @@ export function renderGarage(container, state, actions) {
             </div>
           </div>
         `}
+
+        ${nextCircuit ? `
+          <div style="width:100%; background:#0c111c; border:1px solid ${synColor}55; border-radius:9px; padding:5px 8px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:10px;">
+            <div style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              <span>${nextCircuit.flag} <strong>${nextCircuit.name}</strong></span>
+              <span class="text-gold" style="margin-left:4px;">${curSynergy.trackProfile.icon}${curSynergy.trackProfile.label}</span>
+            </div>
+            <div class="mono" style="flex-shrink:0; font-weight:900; color:${synColor};">
+              ${curSynergy.packageIcon}${curSynergy.matchLabel} ${synDeltaTxt}${prevDeltaDiff}
+            </div>
+          </div>
+        ` : ''}
       </div>
 
       <!-- 三大精簡頁籤 -->
@@ -100,7 +178,7 @@ export function renderGarage(container, state, actions) {
         <button class="seg-tab ${garageSubTab === 'fac' ? 'active' : ''}" data-gtab="fac">🏭 車隊設施</button>
       </div>
 
-      ${garageSubTab === 'rd' ? renderSixComponentUpgradeTree(state, upgrades, maxSlots) : ''}
+      ${garageSubTab === 'rd' ? renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview) : ''}
       ${garageSubTab === 'paint' ? renderPaintSection(state) : ''}
       ${garageSubTab === 'fac' ? renderVisualFacilities(state) : ''}
     </div>
@@ -134,30 +212,49 @@ export function renderGarage(container, state, actions) {
     b.addEventListener('click', () => {
       sfx.playClick();
       selectedCompId = b.dataset.selComp;
+      previewOption = null;
       garageSubTab = 'rd';
       renderGarage(container, state, actions);
     });
   });
 
-  // Start R&D or Equip unlocked branch option
-  container.querySelectorAll('[data-upg-opt]').forEach(b => {
-    b.addEventListener('click', () => {
+  // Clicking a branch card body previews its exact upgrade polygon on the 6-axis Hexagon Radar!
+  container.querySelectorAll('[data-preview-opt]').forEach(cardEl => {
+    cardEl.addEventListener('click', (e) => {
+      // If user clicked the explicit CTA button inside, let CTA handler execute!
+      if (e.target.closest('[data-upg-cta]')) return;
+      sfx.playClick();
+      previewOption = { compId: cardEl.dataset.upgComp, optId: cardEl.dataset.previewOpt };
+      showRadarInShowcase = true;
+      renderGarage(container, state, actions);
+    });
+  });
+
+  // Explicit CTA button inside each branch card executes R&D or free equip immediately!
+  container.querySelectorAll('[data-upg-cta]').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
       const compId = b.dataset.upgComp;
       const optId = b.dataset.upgOpt;
-      const mode = b.dataset.upgAction; // 'equip' | 'research' | 'locked'
+      const mode = b.dataset.upgAction; // 'equip' | 'research' | 'locked' | 'equipped' | 'busy'
       sfx.playClick();
 
       if (mode === 'equip') {
         const res = equipUnlockedUpgrade(state, compId, optId);
         actions.toast(res.msg, res.ok ? 'success' : 'warn');
+        previewOption = null;
         renderGarage(container, state, actions);
       } else if (mode === 'research') {
         const res = startUpgradeProject(state, compId, optId);
         actions.toast(res.msg, res.ok ? 'success' : 'warn');
         if (res.capWarning) actions.toast(res.capWarning, 'danger');
+        previewOption = { compId, optId };
         actions.rerender();
-      } else {
-        actions.toast('🔒 請先完成前一階段的任一取向研發！', 'warn');
+      } else if (mode === 'locked') {
+        previewOption = { compId, optId };
+        showRadarInShowcase = true;
+        actions.toast('🔒 請先完成前一階段研發（已於上方六維圖預覽效果）', 'warn');
+        renderGarage(container, state, actions);
       }
     });
   });
@@ -194,7 +291,7 @@ export function renderGarage(container, state, actions) {
 }
 
 // ==================== 1. 六大部件 3×2 視覺選單 ＋ 三階段雙取向樹 ====================
-function renderSixComponentUpgradeTree(state, upgrades, maxSlots) {
+function renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview) {
   const activeHtml = state.activeProjects.length > 0 ? `
     <div class="card col" style="gap:5px; padding:8px 10px;">
       <div class="row-between">
@@ -291,12 +388,18 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots) {
                       : prev.stageUnlocked
                         ? 'research'
                         : 'locked';
+                const isPreviewing = activePreview && activePreview.compId === comp.id && activePreview.optId === opt.id;
 
                 return `
-                  <button class="branch-card ${action}" data-upg-comp="${comp.id}" data-upg-opt="${opt.id}" data-upg-action="${action}">
+                  <div class="branch-card ${action}" data-upg-comp="${comp.id}" data-preview-opt="${opt.id}"
+                    style="${isPreviewing ? 'border-color:#22e584; box-shadow:0 0 0 1.5px rgba(34,229,132,0.55);' : ''}">
                     <div class="row-between" style="width:100%;">
                       <span class="branch-tag">${opt.tag}</span>
-                      ${prev.isEquipped ? '<span style="font-size:9px; color:#22e584; font-weight:900;">✓ 裝配中</span>' : ''}
+                      ${prev.isEquipped
+                        ? '<span style="font-size:9px; color:#22e584; font-weight:900;">✓ 裝配中</span>'
+                        : isPreviewing
+                          ? '<span style="font-size:8.5px; color:#22e584; font-weight:900;">👁 預覽中</span>'
+                          : ''}
                     </div>
                     <div style="font-size:11.5px; font-weight:900; color:${action === 'locked' ? '#94a3b8' : '#fff'}; text-align:left; margin:2px 0;">
                       ${action === 'locked' ? '🔒 ' : ''}${opt.name}
@@ -304,19 +407,19 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots) {
                     <div class="row" style="gap:3px; flex-wrap:wrap; width:100%;">
                       ${renderBonusPills(prev.scaledBonuses)}
                     </div>
-                    <div class="branch-cta ${action}">
+                    <button type="button" class="branch-cta ${action}" data-upg-cta="1" data-upg-comp="${comp.id}" data-upg-opt="${opt.id}" data-upg-action="${action}" style="border:none; cursor:pointer; font-family:var(--font-sans);">
                       ${action === 'equipped'
                         ? '目前裝配使用中'
                         : action === 'equip'
-                          ? '🔄 點此免費換裝'
+                          ? '🔄 免費換裝'
                           : action === 'busy'
                             ? '🛠️ 設計製造中...'
                             : action === 'locked'
-                              ? `🔒 需先完成 S${stObj.stage - 1}`
+                              ? `🔒 需完成 S${stObj.stage - 1}`
                               : `🔬 研發 $${prev.cost}M・${prev.totalRaces}站`
                       }
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 `;
               }).join('')}
             </div>

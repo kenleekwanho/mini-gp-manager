@@ -2,6 +2,7 @@
 
 import { getTeamById } from '../state.js';
 import { getTeamPerformanceMetrics } from '../data/teams.js';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js';
 
 export const WEATHER_STATES = {
   SUNNY: { id: 'SUNNY', label: '晴朗乾地', icon: '☀️', targetWetness: 0 },
@@ -68,9 +69,10 @@ export function runQuickQualifying(state, circuit, weekendWeather) {
     const noise = (Math.random() * 2 - 1) * consistencySpread;
     const playerSim = driver.teamId === 'player' ? simBonus : 0;
 
-    // Higher rating = lower lap time
+    // Higher rating = lower lap time + Setup Direction x Circuit Synergy Bonus!
+    const synergy = evaluateCarSetupSynergy(team, circuit, m);
     const combined = carPerf * 0.62 + driverPerf * 0.38 + playerSim;
-    const lapTime = circuit.baseLapSec + (isWet ? 6.5 : 0) + (90 - combined) * 0.165 + noise;
+    const lapTime = circuit.baseLapSec + (isWet ? 6.5 : 0) + (90 - combined) * 0.165 + synergy.lapDeltaSec * 0.85 + noise;
     return +lapTime.toFixed(3);
   };
 

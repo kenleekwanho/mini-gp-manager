@@ -865,12 +865,14 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-// 賽車六邊形性能雷達圖 SVG（極速 / 加速力 / 下壓力 / 過彎 / 保胎 / 空力效率，可疊加聯盟均值虛線）
+// 賽車六邊形性能雷達圖 SVG（極速 / 加速力 / 下壓力 / 過彎 / 保胎 / 空力效率，支援聯盟均值虛線＋研發升級即時預覽差值疊加！）
 export function renderCarHexRadarSVG(metrics, options = {}) {
   const {
     size = 216,
     color = '#00e5ff',
-    benchmark = null
+    benchmark = null,
+    previewMetrics = null,
+    highlightAxes = [] // e.g. circuit targetAxes ['topSpeed', 'aeroEff']
   } = options;
 
   const axes = [
@@ -882,9 +884,9 @@ export function renderCarHexRadarSVG(metrics, options = {}) {
     { key: 'aeroEff', label: '空力效', val: metrics.aeroEff, color: '#c084fc' }
   ];
 
-  const cx = 108;
-  const cy = 94;
-  const maxR = 54;
+  const cx = 114;
+  const cy = 96;
+  const maxR = 52;
   const uid = `chex_${Math.random().toString(36).slice(2, 7)}`;
 
   const ptAt = (idx, ratio) => {
@@ -901,36 +903,63 @@ export function renderCarHexRadarSVG(metrics, options = {}) {
   let benchMarkup = '';
   if (benchmark) {
     const bPoly = axes.map((ax, i) => ptAt(i, valRatio(benchmark[ax.key] || 75)).map(v => v.toFixed(1)).join(',')).join(' ');
-    benchMarkup = `<polygon points="${bPoly}" fill="rgba(255,212,59,0.06)" stroke="rgba(255,212,59,0.58)" stroke-width="1.4" stroke-dasharray="3.5 2.5"/>`;
+    benchMarkup = `<polygon points="${bPoly}" fill="rgba(255,212,59,0.05)" stroke="rgba(255,212,59,0.52)" stroke-width="1.3" stroke-dasharray="3.5 2.5"/>`;
   }
 
-  const spokes = axes.map((_, i) => {
+  // Projected Upgrade Preview Polygon (Glowing Emerald-Green overlay directly showing where the hexagon expands!)
+  let previewMarkup = '';
+  if (previewMetrics) {
+    const pPts = axes.map((ax, i) => ptAt(i, valRatio(previewMetrics[ax.key] ?? ax.val)));
+    const pPoly = pPts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ');
+    const pDots = pPts.map((p, i) => {
+      const diff = (previewMetrics[axes[i].key] ?? axes[i].val) - axes[i].val;
+      if (diff === 0) return '';
+      const dotCol = diff > 0 ? '#22e584' : '#ff6b81';
+      return `
+        <line x1="${dataPts[i][0].toFixed(1)}" y1="${dataPts[i][1].toFixed(1)}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}" stroke="${dotCol}" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.6" fill="${dotCol}" opacity="0.28"/>
+        <circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.2" fill="${dotCol}" stroke="#090c12" stroke-width="1.2"/>
+      `;
+    }).join('');
+    previewMarkup = `
+      <polygon points="${pPoly}" fill="rgba(34, 229, 132, 0.22)" stroke="#22e584" stroke-width="2.1" stroke-dasharray="4 2" stroke-linejoin="round"/>
+      ${pDots}
+    `;
+  }
+
+  const spokes = axes.map((ax, i) => {
     const [x, y] = ptAt(i, 1);
-    return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
+    const isTarget = highlightAxes.includes(ax.key);
+    return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${isTarget ? 'rgba(255,212,59,0.45)' : 'rgba(255,255,255,0.12)'}" stroke-width="${isTarget ? '1.6' : '1'}"/>`;
   }).join('');
 
   const dots = dataPts.map((p, i) =>
-    `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" fill="${axes[i].color}" stroke="#090c12" stroke-width="1.3"/>`
+    `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.2" fill="${axes[i].color}" stroke="#090c12" stroke-width="1.2"/>`
   ).join('');
 
   const labels = axes.map((ax, i) => {
     const a = (-90 + i * 60) * Math.PI / 180;
-    const lx = cx + Math.cos(a) * (maxR + 23);
-    const ly = cy + Math.sin(a) * (maxR + 18);
+    const lx = cx + Math.cos(a) * (maxR + 24);
+    const ly = cy + Math.sin(a) * (maxR + 19);
     const anchor = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : Math.cos(a) > 0 ? 'start' : 'end';
     const dx = anchor === 'start' ? -6 : anchor === 'end' ? 6 : 0;
+    const isTarget = highlightAxes.includes(ax.key);
+    const diff = previewMetrics ? ((previewMetrics[ax.key] ?? ax.val) - ax.val) : 0;
+    const diffSpan = diff !== 0
+      ? `<tspan fill="${diff > 0 ? '#22e584' : '#ff6b81'}" font-size="9.5" font-weight="900"> ${diff > 0 ? '+' : ''}${diff}</tspan>`
+      : '';
     return `
-      <text x="${(lx + dx).toFixed(1)}" y="${(ly - 2).toFixed(1)}" text-anchor="${anchor}" fill="#94a3b8" font-size="9.5" font-weight="700" font-family="sans-serif">${ax.label}</text>
-      <text x="${(lx + dx).toFixed(1)}" y="${(ly + 9.5).toFixed(1)}" text-anchor="${anchor}" fill="${ax.color}" font-size="10.5" font-weight="900" font-family="monospace">${ax.val}</text>
+      <text x="${(lx + dx).toFixed(1)}" y="${(ly - 2.5).toFixed(1)}" text-anchor="${anchor}" fill="${isTarget ? '#ffd43b' : '#94a3b8'}" font-size="9.5" font-weight="${isTarget ? '900' : '700'}" font-family="sans-serif">${isTarget ? '★' : ''}${ax.label}</text>
+      <text x="${(lx + dx).toFixed(1)}" y="${(ly + 9.5).toFixed(1)}" text-anchor="${anchor}" fill="${ax.color}" font-size="10.5" font-weight="900" font-family="monospace">${ax.val}${diffSpan}</text>
     `;
   }).join('');
 
   return `
-  <svg viewBox="0 0 216 188" width="${size}" height="${Math.round(size * 0.87)}" xmlns="http://www.w3.org/2000/svg" style="display:block; margin:0 auto;">
+  <svg viewBox="0 0 228 192" width="${size}" height="${Math.round(size * 0.84)}" xmlns="http://www.w3.org/2000/svg" style="display:block; margin:0 auto;">
     <defs>
       <linearGradient id="${uid}_fill" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stop-color="${color}" stop-opacity="0.46"/>
-        <stop offset="100%" stop-color="#ff1e3c" stop-opacity="0.30"/>
+        <stop offset="100%" stop-color="#ff1e3c" stop-opacity="0.28"/>
       </linearGradient>
     </defs>
 
@@ -940,6 +969,7 @@ export function renderCarHexRadarSVG(metrics, options = {}) {
     ${spokes}
     ${benchMarkup}
     <polygon points="${dataPoly}" fill="url(#${uid}_fill)" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>
+    ${previewMarkup}
     ${dots}
     ${labels}
   </svg>`;

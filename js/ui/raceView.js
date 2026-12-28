@@ -12,6 +12,8 @@ import {
 } from '../engine/raceSim.js';
 import { getActiveSponsor, settleRaceFinances } from '../engine/finance.js';
 import { tickDevelopmentAfterRace } from '../engine/development.js';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js';
+import { getTeamPerformanceMetrics } from '../data/teams.js';
 import {
   renderCircuitMiniSVG, drawChibiCarTopDown, drawSafetyCarTopDown, TYRE_COLORS
 } from '../art/chibiCarSvg.js';
@@ -106,6 +108,15 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     const sponsor = getActiveSponsor(state);
     const phases = weekendWeather.phases;
     const phaseLaps = weekendWeather.phaseLaps;
+    const myMetrics = getTeamPerformanceMetrics(state.playerTeam);
+    const synergy = evaluateCarSetupSynergy(state.playerTeam, circuit, myMetrics);
+    const synTone = synergy.matchTier === 'perfect' ? '#22e584'
+      : synergy.matchTier === 'mismatch' ? '#ff6b81'
+        : synergy.matchTier === 'good' ? '#00e5ff' : '#94a3b8';
+    const synDeltaStr = synergy.lapDeltaSec === 0
+      ? '±0.00s/圈'
+      : `${synergy.lapDeltaSec > 0 ? '+' : ''}${synergy.lapDeltaSec.toFixed(2)}s/圈`;
+    const tyreBonusStr = synergy.tyreWearMult < 0.99 ? `・胎耗 -${Math.round((1 - synergy.tyreWearMult) * 100)}%` : '';
 
     rootContainer.innerHTML = `
       <div class="race-screen">
@@ -135,6 +146,18 @@ export function mountRaceWeekend(rootContainer, state, actions) {
             ${weightBar('⚡ 引擎動力', Math.round(circuit.weights.engine * 100), '#ff1e3c')}
             ${weightBar('🌬️ 空氣動力', Math.round(circuit.weights.aero * 100), '#00e5ff')}
             ${weightBar('🔩 車身底盤', Math.round(circuit.weights.chassis * 100), '#ffd43b')}
+
+            <div style="margin-top:9px; background:#0d1320; border:1px solid ${synTone}66; border-left:3.5px solid ${synTone}; border-radius:10px; padding:8px 10px;">
+              <div class="row-between">
+                <span style="font-size:11.5px; font-weight:900; color:#fff;">${synergy.trackProfile.icon} ${synergy.trackProfile.label} × ${synergy.packageIcon}${synergy.packageName}</span>
+                <span class="mono" style="font-size:11.5px; font-weight:900; color:${synTone};">${synergy.matchLabel} ${synDeltaStr}${tyreBonusStr}</span>
+              </div>
+              <div class="text-dim" style="font-size:10px; margin-top:3px;">
+                ${synergy.matchTier === 'mismatch'
+                  ? `⚠️ 目前賽車套件與本站特性相反，建議先按左上「←」回研發車庫免費切換已解鎖的對應取向組件！`
+                  : synergy.trackProfile.hint}
+              </div>
+            </div>
 
             <div class="grid-3" style="margin-top:10px;">
               <div class="metric-chip col" style="align-items:center; padding:7px;">

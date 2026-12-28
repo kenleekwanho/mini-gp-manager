@@ -2,6 +2,7 @@
 
 import { getTeamById, getPlayerPitStopTime, F1_POINTS } from '../state.js';
 import { getTeamPerformanceMetrics } from '../data/teams.js';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js';
 import { WEATHER_STATES } from './qualifying.js';
 
 export const TYRE_SPECS = {
@@ -634,8 +635,9 @@ export class RaceSimulator {
       ? (car.driver.pace * 0.45 + car.driver.wetSkill * 0.55)
       : car.driver.pace;
 
-    // Base lap speed from car & driver
-    let lapTime = this.circuit.baseLapSec + (88 - (carPerf * 0.62 + drvPerf * 0.38)) * 0.145;
+    // Base lap speed from car & driver + Setup Direction × Circuit Characteristic Synergy Bonus!
+    const synergy = evaluateCarSetupSynergy(car.team, this.circuit, m);
+    let lapTime = this.circuit.baseLapSec + (88 - (carPerf * 0.62 + drvPerf * 0.38)) * 0.145 + synergy.lapDeltaSec;
 
     // Amplified F1 Tyre Pace Model: Compound Speed + Fresh-Tyre Peak Grip + Progressive Degradation + Steep Tyre Cliff (< 32%)
     const spec = TYRE_SPECS[car.tyre];
@@ -743,7 +745,8 @@ export class RaceSimulator {
     // Flag saves tyres
     if (this.flag === 'SC' || this.flag === 'VSC') modeFactor *= 0.42;
 
-    const wear = spec.wearPerLap * (this.circuit.tyreWear || 1.0) * carFactor * drvFactor * modeFactor * lapsDelta;
+    const synergy = evaluateCarSetupSynergy(car.team, this.circuit, m);
+    const wear = spec.wearPerLap * (this.circuit.tyreWear || 1.0) * carFactor * drvFactor * modeFactor * (synergy.tyreWearMult || 1.0) * lapsDelta;
     car.tyreLife = Math.max(0, car.tyreLife - wear);
   }
 
