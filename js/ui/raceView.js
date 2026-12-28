@@ -8,7 +8,7 @@ import {
   WEATHER_STATES, generateWeekendWeather, runQuickQualifying, formatLapTime
 } from '../engine/qualifying.js';
 import {
-  RaceSimulator, TYRE_SPECS, estimateTyreLaps
+  RaceSimulator, TYRE_SPECS, estimateTyreLaps, getTyrePaceEffect
 } from '../engine/raceSim.js';
 import { getActiveSponsor, settleRaceFinances } from '../engine/finance.js';
 import { tickDevelopmentAfterRace } from '../engine/development.js';
@@ -1151,10 +1151,24 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       }
 
       const lifePct = Math.round(c.tyreLife);
+      const tyreFx = getTyrePaceEffect(c.tyre, c.tyreLife);
       card.querySelector('.js-tyre-pct').textContent = `${lifePct}%`;
+      const deltaEl = card.querySelector('.js-tyre-delta');
+      if (deltaEl) {
+        const sign = tyreFx.totalDelta > 0 ? '+' : '';
+        deltaEl.textContent = tyreFx.stateTone === 'fresh'
+          ? `⚡${sign}${tyreFx.totalDelta.toFixed(1)}s`
+          : tyreFx.stateTone === 'cliff'
+            ? `🔥${sign}${tyreFx.totalDelta.toFixed(1)}s`
+            : `${sign}${tyreFx.totalDelta.toFixed(1)}s`;
+        deltaEl.style.color = tyreFx.stateTone === 'fresh' ? '#00e5ff'
+          : tyreFx.stateTone === 'cliff' ? '#ff4d6d'
+            : tyreFx.stateTone === 'worn' ? '#ffd43b'
+              : '#94a3b8';
+      }
       const bar = card.querySelector('.js-tyre-bar');
       bar.style.width = `${lifePct}%`;
-      bar.style.background = lifePct < 28 ? '#ff1e3c' : lifePct < 52 ? '#ffd43b' : '#22e584';
+      bar.style.background = lifePct < 32 ? '#ff1e3c' : lifePct < 52 ? '#ffd43b' : '#22e584';
 
       // Pace buttons
       card.querySelectorAll('[data-pace]').forEach(b => {
@@ -1296,6 +1310,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     const pred = sim.predictPitRejoin(carId);
     const lapsLeft = Math.max(1, sim.totalLaps - car.lap);
     const needsSecondDry = !sim.wetRaceOccurred && !car.usedWetTyre && car.usedDryCompounds.length < 2;
+    const curTyreFx = getTyrePaceEffect(car.tyre, car.tyreLife);
 
     const modalHtml = `
       <div class="col" style="gap:9px;">
@@ -1304,7 +1319,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
             ${renderChibiDriverPortraitSVG(car.driver, { size: 40, showNumber: true, suitColor: state.playerTeam.colors.primary })}
             <div>
               <div style="font-size:15px; font-weight:900;">🔧 ${car.zhName} (${car.code}) 進站換胎策略</div>
-              <div class="text-dim">目前 P${car.pos}・剩餘 ${lapsLeft} 圈・目前 ${TYRE_SPECS[car.tyre].name} (${Math.round(car.tyreLife)}%)</div>
+              <div class="text-dim">目前 P${car.pos}・剩餘 ${lapsLeft} 圈・${TYRE_SPECS[car.tyre].name} ${Math.round(car.tyreLife)}% (<strong style="color:${curTyreFx.totalDelta > 0.5 ? '#ff6b81' : '#00e5ff'};">${curTyreFx.totalDelta > 0 ? '+' : ''}${curTyreFx.totalDelta.toFixed(1)}s/圈</strong>)</div>
             </div>
           </div>
           <button class="icon-btn" id="pit-close">✕</button>
@@ -1338,16 +1353,19 @@ export function mountRaceWeekend(rootContainer, state, actions) {
         <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:6px;">
           ${['S', 'M', 'H', 'I', 'W'].map(code => {
             const est = estimateTyreLaps(code, circuit, state.playerTeam.stats.tyreCare, car.driver.tyreMgmt);
+            const freshFx = getTyrePaceEffect(code, 100);
+            const gainSec = +(freshFx.totalDelta - curTyreFx.totalDelta).toFixed(1);
+            const gainTxt = `${gainSec > 0 ? '+' : ''}${gainSec.toFixed(1)}s`;
             const recommended = (sim.wetness >= 62 && code === 'W') ||
               (sim.wetness >= 22 && sim.wetness < 62 && code === 'I') ||
               (sim.wetness < 22 && ((lapsLeft <= 9 && code === 'S') || (lapsLeft > 9 && lapsLeft <= 17 && code === 'M') || (lapsLeft > 17 && code === 'H')));
             return `
               <button data-pick-pit-tyre="${code}"
-                style="background:${recommended ? 'rgba(0,229,255,0.16)' : '#131b2c'}; border:1.5px solid ${recommended ? TYRE_COLORS[code] : 'var(--border-hi)'}; border-radius:11px; padding:9px 2px; color:#fff; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:3px;">
+                style="background:${recommended ? 'rgba(0,229,255,0.16)' : '#131b2c'}; border:1.5px solid ${recommended ? TYRE_COLORS[code] : 'var(--border-hi)'}; border-radius:11px; padding:8px 2px; color:#fff; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2.5px;">
                 <span class="tyre-dot tyre-${code}">${code}</span>
                 <span style="font-size:10px; font-weight:800;">${code === 'S' ? '軟胎' : code === 'M' ? '中性' : code === 'H' ? '硬胎' : code === 'I' ? '半雨' : '全雨'}</span>
-                <span class="mono text-dim" style="font-size:9.5px;">~${est}圈</span>
-                ${recommended ? '<span style="font-size:8.5px; color:#00e5ff; font-weight:900;">推薦</span>' : ''}
+                <span class="mono" style="font-size:9px; font-weight:900; color:${gainSec <= -0.8 ? '#22e584' : gainSec >= 0.8 ? '#ff6b81' : '#94a3b8'};">${gainTxt}/圈</span>
+                <span class="mono text-dim" style="font-size:8.5px;">~${est}圈${recommended ? ' ★' : ''}</span>
               </button>
             `;
           }).join('')}
@@ -1598,7 +1616,8 @@ function buildCarCommandCardShell(car) {
       <div class="tyre-life-row">
         <span class="tyre-dot sm tyre-${car.tyre} js-tyre-dot">${car.tyre}</span>
         <div class="bar-track" style="height:6px;"><div class="bar-fill js-tyre-bar" style="width:100%; background:#22e584;"></div></div>
-        <span class="mono js-tyre-pct" style="font-weight:800; width:28px; text-align:right;">100%</span>
+        <span class="mono js-tyre-pct" style="font-weight:800; width:26px; text-align:right;">100%</span>
+        <span class="mono js-tyre-delta" style="font-weight:900; font-size:8.5px; color:#00e5ff; min-width:34px; text-align:right;">⚡-1.0s</span>
       </div>
 
       <div class="pace-group">

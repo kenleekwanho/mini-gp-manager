@@ -5,20 +5,57 @@ import { getTeamPerformanceMetrics } from '../data/teams.js';
 import { WEATHER_STATES } from './qualifying.js';
 
 export const TYRE_SPECS = {
-  S: { code: 'S', name: '軟胎 (紅)', color: '#ff2e43', gripDelta: -0.78, wearPerLap: 7.4, dry: true, idealMinWet: 0, idealMaxWet: 18 },
-  M: { code: 'M', name: '中性胎 (黃)', color: '#ffd43b', gripDelta: -0.25, wearPerLap: 4.8, dry: true, idealMinWet: 0, idealMaxWet: 20 },
-  H: { code: 'H', name: '硬胎 (白)', color: '#eef2f6', gripDelta: 0.35, wearPerLap: 3.1, dry: true, idealMinWet: 0, idealMaxWet: 22 },
-  I: { code: 'I', name: '半雨胎 (綠)', color: '#22c55e', gripDelta: 1.9, wearPerLap: 4.9, dry: false, idealMinWet: 20, idealMaxWet: 72 },
-  W: { code: 'W', name: '全雨胎 (藍)', color: '#3b82f6', gripDelta: 3.6, wearPerLap: 4.0, dry: false, idealMinWet: 60, idealMaxWet: 100 }
+  S: { code: 'S', name: '軟胎 (紅)', color: '#ff2e43', gripDelta: -1.45, freshBonus: -0.95, degMult: 1.18, wearPerLap: 7.8, dry: true, idealMinWet: 0, idealMaxWet: 18 },
+  M: { code: 'M', name: '中性胎 (黃)', color: '#ffd43b', gripDelta: -0.42, freshBonus: -0.60, degMult: 1.00, wearPerLap: 5.0, dry: true, idealMinWet: 0, idealMaxWet: 20 },
+  H: { code: 'H', name: '硬胎 (白)', color: '#eef2f6', gripDelta: 0.72,  freshBonus: -0.35, degMult: 0.84, wearPerLap: 3.1, dry: true, idealMinWet: 0, idealMaxWet: 22 },
+  I: { code: 'I', name: '半雨胎 (綠)', color: '#22c55e', gripDelta: 1.75,  freshBonus: -0.45, degMult: 1.05, wearPerLap: 5.0, dry: false, idealMinWet: 20, idealMaxWet: 72 },
+  W: { code: 'W', name: '全雨胎 (藍)', color: '#3b82f6', gripDelta: 3.40,  freshBonus: -0.35, degMult: 0.95, wearPerLap: 4.1, dry: false, idealMinWet: 60, idealMaxWet: 100 }
 };
+
+// Unified F1 Tyre Physics Model: calculates exact lap-time delta (sec/lap) from compound, fresh peak grip, progressive wear & cliff!
+export function getTyrePaceEffect(compound, tyreLife = 100) {
+  const spec = TYRE_SPECS[compound] || TYRE_SPECS.M;
+  const life = Math.max(0, Math.min(100, tyreLife));
+  const wearUsed = 100 - life;
+
+  // 1. Fresh-tyre peak grip surge (100% -> 82% life): gives a decisive Undercut & out-lap speed burst!
+  const freshRatio = life > 82 ? (life - 82) / 18 : 0;
+  const freshDelta = (spec.freshBonus || 0) * freshRatio;
+
+  // 2. Non-linear progressive tyre degradation (softs drop steeper, hards hold steadier)
+  const degMult = spec.degMult || 1.0;
+  const wearDelta = (wearUsed * 0.036 + Math.pow(wearUsed / 42, 2.0) * 0.65) * degMult;
+
+  // 3. Dramatic F1 Tyre Cliff below 32% life!
+  let cliffDelta = 0;
+  if (life < 32) {
+    cliffDelta = (32 - life) * 0.22 + Math.pow(Math.max(0, 22 - life), 1.45) * 0.14;
+  }
+
+  const totalDelta = spec.gripDelta + freshDelta + wearDelta + cliffDelta;
+  let stateLabel = '穩定';
+  let stateTone = 'normal';
+  if (life >= 84) { stateLabel = '⚡新胎'; stateTone = 'fresh'; }
+  else if (life < 32) { stateLabel = '🔥胎崖'; stateTone = 'cliff'; }
+  else if (life < 52) { stateLabel = '📉衰退'; stateTone = 'worn'; }
+
+  return {
+    totalDelta: +totalDelta.toFixed(2),
+    freshDelta: +freshDelta.toFixed(2),
+    wearDelta: +(wearDelta + cliffDelta).toFixed(2),
+    inCliff: life < 32,
+    stateLabel,
+    stateTone
+  };
+}
 
 export function estimateTyreLaps(compound, circuit, tyreCare = 75, driverTyreMgmt = 80) {
   const spec = TYRE_SPECS[compound];
   const carFactor = 1.18 - (tyreCare / 100) * 0.32;
   const drvFactor = 1.15 - (driverTyreMgmt / 100) * 0.28;
   const perLap = spec.wearPerLap * (circuit.tyreWear || 1.0) * carFactor * drvFactor;
-  // Usable life down to cliff (24%)
-  return Math.max(4, Math.round(76 / perLap));
+  // Usable life down to cliff (30%)
+  return Math.max(4, Math.round(70 / perLap));
 }
 
 // High-precision real-world F1 circuit geometry lookup for 2D Canvas rendering
@@ -600,18 +637,12 @@ export class RaceSimulator {
     // Base lap speed from car & driver
     let lapTime = this.circuit.baseLapSec + (88 - (carPerf * 0.62 + drvPerf * 0.38)) * 0.145;
 
-    // Tyre compound base delta
+    // Amplified F1 Tyre Pace Model: Compound Speed + Fresh-Tyre Peak Grip + Progressive Degradation + Steep Tyre Cliff (< 32%)
     const spec = TYRE_SPECS[car.tyre];
-    lapTime += spec.gripDelta;
-
-    // Tyre degradation & Tyre Cliff (< 28% life -> severe drop!)
-    const wearUsed = 100 - car.tyreLife;
-    lapTime += wearUsed * 0.022;
-    if (car.tyreLife < 28) {
-      lapTime += (28 - car.tyreLife) * 0.14;
-      if (car.isPlayer && car.tyreLife < 22 && car.bubbleTimer <= 0) {
-        this.setBubble(car, '💦', 6);
-      }
+    const tyreFx = getTyrePaceEffect(car.tyre, car.tyreLife);
+    lapTime += tyreFx.totalDelta;
+    if (tyreFx.inCliff && car.isPlayer && car.tyreLife < 26 && car.bubbleTimer <= 0) {
+      this.setBubble(car, '💦', 6);
     }
 
     // Weather vs Tyre mismatch penalty (HUGE strategic factor!)
@@ -670,10 +701,13 @@ export class RaceSimulator {
           car.drsActive = true;
           lapTime -= 0.32 + (m.aeroEff / 100) * 0.14;
         }
-        // Dirty air resistance if not decisively faster (scales with circuit overtakeDiff)
+        // Dirty air resistance if not decisively faster (fresh tyres & softer compounds slice through worn defenders!)
         const carAheadBase = 1 / (carAhead.speedLapsPerSec || (1 / this.circuit.baseLapSec));
         const racecraftEdge = (car.driver.racecraft - carAhead.driver.racecraft) * 0.018;
-        const speedDelta = (carAheadBase - lapTime) + racecraftEdge;
+        const lifeAdvantage = Math.max(0, (car.tyreLife - carAhead.tyreLife) * 0.016);
+        const compoundRank = { S: 3, M: 2, H: 1, I: 2, W: 1 };
+        const softBonus = (TYRE_SPECS[car.tyre].dry && TYRE_SPECS[carAhead.tyre].dry && (compoundRank[car.tyre] || 1) > (compoundRank[carAhead.tyre] || 1)) ? 0.38 : 0;
+        const speedDelta = (carAheadBase - lapTime) + racecraftEdge + lifeAdvantage + softBonus;
         const passThreshold = 0.28 + this.circuit.overtakeDiff * 0.72;
         if (speedDelta < passThreshold) {
           // Held up in traffic! (This makes Undercut into clean air super rewarding!)
@@ -969,7 +1003,7 @@ export class RaceSimulator {
 
     // 3. Standard tyre wear / wing damage repair / planned pit lap
     const mustSatisfyTwoCompound = !this.wetRaceOccurred && car.usedDryCompounds.length < 2 && lapsLeft <= 4;
-    if (car.wingDamaged || car.tyreLife < 32 || (car.pitCount === 0 && car.lap >= car.aiTargetPitLap) || mustSatisfyTwoCompound) {
+    if (car.wingDamaged || car.tyreLife < 35 || (car.pitCount === 0 && car.lap >= car.aiTargetPitLap) || mustSatisfyTwoCompound) {
       car.pitQueued = true;
       car.pitNextTyre = this.pickAIDryNextTyre(car, lapsLeft);
       car.aiReactCooldown = 55;
