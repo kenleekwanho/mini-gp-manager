@@ -39,11 +39,12 @@ export function renderChibiCarGarageSVG(team, options = {}) {
   const frontWingMarkup = buildFrontWingSVG(bp.frontWing, c1, c2, c3, c4);
 
   // 4. Livery Pattern Decal clipped inside chassis body
-  const liveryDecal = buildLiveryDecalSVG(pattern, c2, c3, c4);
+  const liveryDecal = buildLiveryDecalSVG(pattern, c1, c2, c3, c4);
 
-  // 5. Rear & Front Oversized Chibi Wheels (rear bigger than front, comic specular arcs!)
-  const rearWheel = buildChibiWheelSVG(78, 92, 27, tyreCol, c3, c2, bp.wheels);
-  const frontWheel = buildChibiWheelSVG(226, 96, 23, tyreCol, c3, c2, bp.wheels);
+  // 5. Rear & Front Oversized Chibi Wheels (McLaren gets iconic 4-color Google Chrome wheel rim accents!)
+  const wheelStyle = pattern === 'livery_mclaren' ? 'chrome_mclaren' : bp.wheels;
+  const rearWheel = buildChibiWheelSVG(78, 92, 27, tyreCol, c3, c2, wheelStyle);
+  const frontWheel = buildChibiWheelSVG(226, 96, 23, tyreCol, c3, c2, wheelStyle);
 
   return `
   <svg viewBox="0 0 320 132" width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg" style="overflow:visible;">
@@ -268,7 +269,104 @@ function buildFrontWingSVG(style, c1, c2, c3, c4) {
     </g>`;
 }
 
-function buildLiveryDecalSVG(pattern, c2, c3, c4) {
+function buildLiveryDecalSVG(pattern, c1, c2, c3, c4) {
+  // ===== 10 REAL-WORLD 2025 F1 TEAM ICONIC LIVERIES (現實車隊專屬拉花) =====
+  if (pattern === 'livery_mclaren') {
+    // McLaren MCL39: Papaya front/sidepod + diagonal exposed Carbon Black rear + cyan swoosh!
+    return `
+      <path d="M54 44 L150 44 L118 108 L54 108 Z" fill="#111317"/>
+      <path d="M138 66 L216 96 L204 108 L116 108 Z" fill="#111317" opacity="0.96"/>
+      <path d="M144 46 L156 46 L124 108 L112 108 Z" fill="#FF8000"/>
+      <path d="M158 76 Q198 78 242 94 L236 100 Q196 84 154 83 Z" fill="#00C2FF" opacity="0.95"/>
+      <path d="M242 84 L286 96 L282 104 L238 92 Z" fill="#111317"/>`;
+  }
+  if (pattern === 'livery_ferrari') {
+    // Scuderia Ferrari SF-25: Glossy Rosso Corsa + iconic 2025 slanted WHITE HP engine stripe + Modena yellow pinstripes + yellow shield!
+    return `
+      <path d="M104 44 L132 44 L156 108 L128 108 Z" fill="#FFFFFF" opacity="0.96"/>
+      <path d="M131 44 L137 44 L161 108 L155 108 Z" fill="#0096D6" opacity="0.9"/>
+      <path d="M64 88 L266 96 L264 100 L64 92 Z" fill="#FFF200"/>
+      <path d="M64 93 L264 101 L262 104 L64 96 Z" fill="#FFFFFF" opacity="0.92"/>
+      <polygon points="216,74 228,74 226,84 222,87 218,84" fill="#FFF200" stroke="#080b10" stroke-width="1.2"/>
+      <rect x="64" y="100" width="218" height="8" fill="#151518"/>`;
+  }
+  if (pattern === 'livery_redbull') {
+    // Red Bull RB21: Matte Navy + iconic YELLOW nose tip & airbox sun + charging RED BULL slash + white ORACLE bar!
+    return `
+      <path d="M116 44 L156 44 L158 68 Q134 72 114 66 Z" fill="#FFD43B"/>
+      <path d="M84 82 Q112 58 148 64 L138 78 Q114 74 96 90 Z" fill="#E11D48"/>
+      <polygon points="104,70 132,58 144,68 124,74" fill="#E11D48"/>
+      <path d="M246 82 L288 94 L278 106 L236 94 Z" fill="#FFD43B"/>
+      <path d="M148 80 L216 86 L214 93 L146 87 Z" fill="#FFFFFF" opacity="0.94"/>
+      <path d="M64 96 L254 100 L252 108 L64 108 Z" fill="#0A1020"/>
+      <path d="M150 96 L230 98 L228 102 L148 100 Z" fill="#E11D48"/>`;
+  }
+  if (pattern === 'livery_mercedes') {
+    // Mercedes W16: Silver Arrow front nose fading into Carbon Black + flowing Petronas Teal ribbon + INEOS Crimson airbox + Silver stars!
+    return `
+      <path d="M186 58 L288 90 L280 108 L174 108 Z" fill="#C8D0D8"/>
+      <path d="M168 64 L196 64 L182 108 L154 108 Z" fill="#94A3B8" opacity="0.6"/>
+      <path d="M126 44 L152 44 L155 58 L124 58 Z" fill="#E11D48"/>
+      <path d="M62 86 Q154 74 274 97 L270 103 Q154 81 62 93 Z" fill="#00D2BE"/>
+      <circle cx="94" cy="68" r="2.2" fill="#E2E8F0" opacity="0.85"/>
+      <circle cx="108" cy="62" r="2.6" fill="#E2E8F0" opacity="0.9"/>
+      <circle cx="118" cy="74" r="2.0" fill="#E2E8F0" opacity="0.8"/>
+      <circle cx="84" cy="76" r="1.8" fill="#E2E8F0" opacity="0.75"/>`;
+  }
+  if (pattern === 'livery_aston') {
+    // Aston Martin AMR25: Metallic British Racing Green + razor-sharp Volt Lime aero line + white Aramco stripe!
+    return `
+      <path d="M60 94 Q152 82 276 99 L274 104 Q152 88 60 99 Z" fill="#CEDC00"/>
+      <path d="M112 52 L152 52 L154 57 L110 57 Z" fill="#CEDC00"/>
+      <path d="M144 76 L212 82 L210 89 L142 83 Z" fill="#FFFFFF" opacity="0.92"/>
+      <path d="M60 100 L276 102 L274 108 L60 108 Z" fill="#072A25"/>`;
+  }
+  if (pattern === 'livery_williams') {
+    // Williams FW47: Royal Blue + Deep Navy geometric rear + UNMISTAKABLE Duracell Copper-Gold airbox!
+    return `
+      <path d="M54 44 L144 44 L116 108 L54 108 Z" fill="#071B4B"/>
+      <path d="M126 44 L152 44 L154 56 L124 56 Z" fill="#D97706"/>
+      <path d="M124 56 L154 56 L155 64 L123 64 Z" fill="#111827"/>
+      <path d="M132 76 L254 92 L250 97 L128 81 Z" fill="#00C2FF" opacity="0.9"/>
+      <path d="M130 83 L248 98 L246 101 L128 86 Z" fill="#FFFFFF" opacity="0.92"/>
+      <path d="M128 87 L244 102 L242 104 L126 89 Z" fill="#E11D48" opacity="0.9"/>`;
+  }
+  if (pattern === 'livery_alpine') {
+    // Alpine A525: Metallic Alpine Blue + unmistakable BWT Hot Pink nosecone & sweeping diagonal sidepod!
+    return `
+      <path d="M196 62 L288 92 L280 108 L184 108 Z" fill="#FF5CB8"/>
+      <path d="M114 78 L194 74 L182 96 L104 96 Z" fill="#FF5CB8" opacity="0.94"/>
+      <path d="M60 94 L276 98 L274 108 L60 108 Z" fill="#121822"/>
+      <path d="M112 76 L198 72 L196 76 L110 80 Z" fill="#FFFFFF" opacity="0.9"/>`;
+  }
+  if (pattern === 'livery_rb') {
+    // Racing Bulls VCARB 02: Iconic 2025 ALL-WHITE + Cobalt Blue rear/bull motif + Yellow/Red nose bull badge!
+    return `
+      <path d="M58 58 L138 46 L118 106 L58 106 Z" fill="#1E40AF"/>
+      <polygon points="88,82 126,56 146,68 118,86" fill="#3B82F6"/>
+      <path d="M110 72 L144 62 L138 78 L108 82 Z" fill="#EF4444" opacity="0.92"/>
+      <path d="M236 82 L274 92 L268 100 L230 90 Z" fill="#FACC15"/>
+      <path d="M244 85 L268 92 L264 97 L240 90 Z" fill="#EF4444"/>
+      <path d="M64 98 L274 100 L272 108 L64 108 Z" fill="#1E3A8A"/>`;
+  }
+  if (pattern === 'livery_haas') {
+    // Haas VF-25: Crisp White upper + Matte Black lower & sidepods + sharp Haas Crimson Red speed stripe!
+    return `
+      <path d="M56 76 L248 92 L244 108 L56 108 Z" fill="#14161A"/>
+      <path d="M60 72 L262 90 L258 97 L58 79 Z" fill="#E10600"/>
+      <path d="M114 48 L152 48 L154 62 L112 62 Z" fill="#14161A"/>
+      <path d="M118 52 L148 52 L149 56 L117 56 Z" fill="#E10600"/>`;
+  }
+  if (pattern === 'livery_sauber') {
+    // Kick Sauber C45: Stealth Carbon Black rear + Electric Neon Fluo Green bold diagonal front & sidepod slash!
+    return `
+      <path d="M158 46 L288 90 L280 108 L134 108 Z" fill="#52E252"/>
+      <path d="M138 56 L166 50 L142 108 L114 108 Z" fill="#22C55E" opacity="0.88"/>
+      <path d="M110 86 L154 76 L146 92 L102 98 Z" fill="#52E252" opacity="0.92"/>
+      <path d="M210 92 L278 100 L274 108 L206 108 Z" fill="#0F1318"/>`;
+  }
+
+  // ===== 6 PLAYER CUSTOMIZABLE LIVERY PATTERNS =====
   if (pattern === 'stripes') {
     return `
       <path d="M72 78 L254 88 L250 96 L70 86 Z" fill="${c3}" opacity="0.95"/>
@@ -350,6 +448,16 @@ function buildChibiWheelSVG(cx, cy, r, tyreCol, accentCol, rimDark, style) {
       ${blades}
       <circle r="4.2" fill="${tyreCol}" stroke="#080b10" stroke-width="1.4"/>
     `;
+  } else if (style === 'chrome_mclaren') {
+    // McLaren Iconic 4-Color Google Chrome Wheel Covers!
+    innerRim = `
+      <circle r="${rr.toFixed(1)}" fill="#111317" stroke="#080b10" stroke-width="2.2"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#EA4335" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(-45)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#FBBC05" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(45)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#34A853" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(135)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#4285F4" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(225)"/>
+      <circle r="4.2" fill="#080b10" stroke="#FF8000" stroke-width="1.8"/>
+    `;
   } else {
     // 'aero_disc' — Modern glossy F1 wheel cover with Image-2 comic shine!
     innerRim = `
@@ -373,6 +481,130 @@ function buildChibiWheelSVG(cx, cy, r, tyreCol, accentCol, rimDark, style) {
       ${innerRim}
     </g>
   `;
+}
+
+// Shared Real-World 2025 F1 Livery Top-Down Decal Drawer (used by Tactical Map, 2.5D Track & Close-Up Cutaways!)
+export function drawCanvasTopLivery(ctx, pattern, colors, xMin, xMax, halfY) {
+  const c2 = colors?.secondary || '#111827';
+  const c3 = colors?.accent || '#ffd43b';
+  const c4 = colors?.trim || c3;
+  const span = xMax - xMin;
+  const rx = (f) => xMin + span * f;
+
+  if (pattern === 'livery_mclaren') {
+    // Papaya front + Carbon Black rear V-split + cyan sidepod accent!
+    ctx.fillStyle = '#111317';
+    ctx.fillRect(rx(0.02), -halfY * 0.88, span * 0.44, halfY * 1.76);
+    ctx.fillStyle = '#FF8000';
+    ctx.fillRect(rx(0.18), -halfY * 0.28, span * 0.36, halfY * 0.56);
+    ctx.fillStyle = '#00C2FF';
+    ctx.fillRect(rx(0.46), -halfY * 0.78, span * 0.24, halfY * 0.26);
+    ctx.fillRect(rx(0.46), halfY * 0.52, span * 0.24, halfY * 0.26);
+    return;
+  }
+  if (pattern === 'livery_ferrari') {
+    // Rosso Corsa + bold 2025 WHITE HP engine band + Modena Yellow nose shield & pinstripes!
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(rx(0.14), -halfY * 0.78, span * 0.14, halfY * 1.56);
+    ctx.fillStyle = '#0096D6';
+    ctx.fillRect(rx(0.27), -halfY * 0.74, span * 0.04, halfY * 1.48);
+    ctx.fillStyle = '#FFF200';
+    ctx.fillRect(rx(0.32), -halfY * 0.72, span * 0.46, halfY * 0.18);
+    ctx.fillRect(rx(0.32), halfY * 0.54, span * 0.46, halfY * 0.18);
+    ctx.fillRect(rx(0.78), -halfY * 0.22, span * 0.14, halfY * 0.44);
+    return;
+  }
+  if (pattern === 'livery_redbull') {
+    // Matte Navy + Yellow Airbox Sun + Crimson Red Bull slash + Yellow Nose Tip!
+    ctx.fillStyle = '#FFD43B';
+    ctx.fillRect(rx(0.80), -halfY * 0.34, span * 0.18, halfY * 0.68);
+    ctx.fillRect(rx(0.16), -halfY * 0.36, span * 0.24, halfY * 0.72);
+    ctx.fillStyle = '#E11D48';
+    ctx.fillRect(rx(0.06), -halfY * 0.58, span * 0.26, halfY * 0.28);
+    ctx.fillRect(rx(0.06), halfY * 0.30, span * 0.26, halfY * 0.28);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(rx(0.42), -halfY * 0.66, span * 0.26, halfY * 0.20);
+    ctx.fillRect(rx(0.42), halfY * 0.46, span * 0.26, halfY * 0.20);
+    return;
+  }
+  if (pattern === 'livery_mercedes') {
+    // Silver Arrow front nose + Carbon Black rear + Petronas Teal dual ribbons + INEOS red airbox!
+    ctx.fillStyle = '#C8D0D8';
+    ctx.fillRect(rx(0.56), -halfY * 0.58, span * 0.42, halfY * 1.16);
+    ctx.fillStyle = '#E11D48';
+    ctx.fillRect(rx(0.24), -halfY * 0.28, span * 0.16, halfY * 0.56);
+    ctx.fillStyle = '#00D2BE';
+    ctx.fillRect(rx(0.06), -halfY * 0.74, span * 0.80, halfY * 0.20);
+    ctx.fillRect(rx(0.06), halfY * 0.54, span * 0.80, halfY * 0.20);
+    return;
+  }
+  if (pattern === 'livery_aston') {
+    // British Racing Green + Volt Lime full-length edge stripes + white sidepod trim!
+    ctx.fillStyle = '#CEDC00';
+    ctx.fillRect(rx(0.06), -halfY * 0.80, span * 0.84, halfY * 0.20);
+    ctx.fillRect(rx(0.06), halfY * 0.60, span * 0.84, halfY * 0.20);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(rx(0.32), -halfY * 0.22, span * 0.42, halfY * 0.44);
+    return;
+  }
+  if (pattern === 'livery_williams') {
+    // Royal Blue + Deep Navy rear + Duracell Copper-Gold airbox + cyan accents!
+    ctx.fillStyle = '#071B4B';
+    ctx.fillRect(rx(0.02), -halfY * 0.82, span * 0.38, halfY * 1.64);
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(rx(0.22), -halfY * 0.30, span * 0.18, halfY * 0.60);
+    ctx.fillStyle = '#00C2FF';
+    ctx.fillRect(rx(0.42), -halfY * 0.72, span * 0.44, halfY * 0.20);
+    ctx.fillRect(rx(0.42), halfY * 0.52, span * 0.44, halfY * 0.20);
+    return;
+  }
+  if (pattern === 'livery_alpine') {
+    // Alpine Blue + BWT Hot Pink nosecone & sidepod blocks!
+    ctx.fillStyle = '#FF5CB8';
+    ctx.fillRect(rx(0.60), -halfY * 0.52, span * 0.38, halfY * 1.04);
+    ctx.fillRect(rx(0.18), -halfY * 0.80, span * 0.30, halfY * 0.32);
+    ctx.fillRect(rx(0.18), halfY * 0.48, span * 0.30, halfY * 0.32);
+    return;
+  }
+  if (pattern === 'livery_rb') {
+    // 2025 Pure Racing White + Cobalt Blue rear bull + Yellow/Red nose bull!
+    ctx.fillStyle = '#1E40AF';
+    ctx.fillRect(rx(0.02), -halfY * 0.80, span * 0.34, halfY * 1.60);
+    ctx.fillStyle = '#EF4444';
+    ctx.fillRect(rx(0.20), -halfY * 0.34, span * 0.18, halfY * 0.68);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(rx(0.76), -halfY * 0.28, span * 0.18, halfY * 0.56);
+    return;
+  }
+  if (pattern === 'livery_haas') {
+    // Racing White + Matte Black sidepods + bold Haas Crimson Red dual stripes!
+    ctx.fillStyle = '#14161A';
+    ctx.fillRect(rx(0.06), -halfY * 0.82, span * 0.58, halfY * 0.34);
+    ctx.fillRect(rx(0.06), halfY * 0.48, span * 0.58, halfY * 0.34);
+    ctx.fillStyle = '#E10600';
+    ctx.fillRect(rx(0.12), -halfY * 0.48, span * 0.72, halfY * 0.18);
+    ctx.fillRect(rx(0.12), halfY * 0.30, span * 0.72, halfY * 0.18);
+    return;
+  }
+  if (pattern === 'livery_sauber') {
+    // Stealth Carbon Black rear + Electric Neon Fluo Green front half & sidepod slashes!
+    ctx.fillStyle = '#52E252';
+    ctx.fillRect(rx(0.46), -halfY * 0.64, span * 0.52, halfY * 1.28);
+    ctx.fillRect(rx(0.18), -halfY * 0.78, span * 0.30, halfY * 0.28);
+    ctx.fillRect(rx(0.18), halfY * 0.50, span * 0.30, halfY * 0.28);
+    return;
+  }
+
+  // Player custom patterns
+  ctx.fillStyle = c3;
+  ctx.fillRect(rx(0.10), -halfY * 0.28, span * 0.72, halfY * 0.56);
+  if (pattern === 'split') {
+    ctx.fillStyle = c2;
+    ctx.fillRect(rx(0.02), -halfY * 0.75, span * 0.36, halfY * 1.50);
+  } else if (pattern === 'bolt') {
+    ctx.fillStyle = c4;
+    ctx.fillRect(rx(0.72), -halfY * 0.34, span * 0.22, halfY * 0.68);
+  }
 }
 
 // 俯視 2D Q 版賽車（Canvas 比賽畫面，也會依車隊的頭翼／尾翼／車身形狀變化輪廓！）
@@ -462,13 +694,14 @@ export function drawChibiCarTopDown(ctx, x, y, angle, car, scale = 1, opts = {})
   ctx.quadraticCurveTo(-1, podHalf, -10, 4.8);
   ctx.closePath();
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // Real-World Team Livery Top-Down Decal!
+  drawCanvasTopLivery(ctx, car.pattern, car.colors, -10, 14, podHalf * 0.92);
+  ctx.restore();
   ctx.strokeStyle = '#090c12';
   ctx.lineWidth = 1.4;
   ctx.stroke();
-
-  // Accent Center Stripe
-  ctx.fillStyle = c3;
-  ctx.fillRect(-8, -1.4, 17, 2.8);
 
   // Modular Top-Down Front Wing
   ctx.fillStyle = c2;
@@ -481,6 +714,16 @@ export function drawChibiCarTopDown(ctx, x, y, angle, car, scale = 1, opts = {})
     ctx.quadraticCurveTo(16.6, 0, 13.2, -fwSpan / 2);
     ctx.closePath();
     ctx.fill();
+  } else if (style === 'chrome_mclaren') {
+    // McLaren Iconic 4-Color Google Chrome Wheel Covers!
+    innerRim = `
+      <circle r="${rr.toFixed(1)}" fill="#111317" stroke="#080b10" stroke-width="2.2"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#EA4335" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(-45)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#FBBC05" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(45)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#34A853" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(135)"/>
+      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#4285F4" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(225)"/>
+      <circle r="4.2" fill="#080b10" stroke="#FF8000" stroke-width="1.8"/>
+    `;
   } else {
     roundRect(ctx, 10.5, -fwSpan / 2, 3.4, fwSpan, 1.3);
     ctx.fill();

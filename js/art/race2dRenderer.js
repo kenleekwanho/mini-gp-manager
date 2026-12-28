@@ -2,7 +2,7 @@
 // 地面採 Y 軸 0.62 透視傾斜，完整內建：維修站大樓、圍場（車隊露營屋/運輸車/直升機坪）、觀眾席、
 // 實時進站換胎技師與龍門架動畫，以及全部 24 條現實世界 F1 賽道各自專屬的 3D 地標與氛圍！
 
-import { TYRE_COLORS } from './chibiCarSvg.js';
+import { TYRE_COLORS, drawCanvasTopLivery } from './chibiCarSvg.js';
 import { DEFAULT_BODY_PARTS } from '../data/teams.js';
 import { getCircuitTheme } from '../data/circuitThemes.js';
 import {
@@ -2554,16 +2554,18 @@ export class Race2DRenderer {
         ctx.quadraticCurveTo(-2, podW * shrink, -17 * shrink, 8.5 * shrink);
         ctx.closePath();
         ctx.fill();
+        if (isTop) {
+          ctx.save();
+          ctx.clip();
+          drawCanvasTopLivery(ctx, car.pattern, car.colors, -15, 21, podW * 0.85);
+          ctx.fillStyle = 'rgba(255,255,255,0.28)';
+          ctx.fillRect(-10, -5.8, 17, 2.0);
+          ctx.restore();
+        }
         if (isTop || z === 6) {
           ctx.strokeStyle = '#080b10';
           ctx.lineWidth = isTop ? 2.0 : 1.5;
           ctx.stroke();
-        }
-        if (isTop) {
-          ctx.fillStyle = c3;
-          ctx.fillRect(-13, -2.5, 28, 5);
-          ctx.fillStyle = 'rgba(255,255,255,0.34)';
-          ctx.fillRect(-10, -5.8, 17, 2.2);
         }
       });
     }

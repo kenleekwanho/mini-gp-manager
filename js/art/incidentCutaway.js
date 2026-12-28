@@ -17,6 +17,7 @@
 //    - 'pit_wheel_fire'  (v0: 輪胎未鎖緊駛出飛脫, v1: 氣動扳手卡死/千斤頂大亂, v2: 維修區煞車/油管起火滅火)
 
 import { TYRE_SPECS } from '../engine/raceSim.js';
+import { drawCanvasTopLivery } from './chibiCarSvg.js';
 
 const BIOME_PALETTES = {
   green: {
@@ -1610,11 +1611,18 @@ export class IncidentCutawayRenderer {
     ctx.quadraticCurveTo(18, 11, 2, 13); ctx.lineTo(-36, 13);
     ctx.closePath(); ctx.fill(); ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.save();
+    ctx.clip();
+    drawCanvasTopLivery(ctx, car.pattern, car.colors, -36, 44, 12.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.20)';
     ctx.beginPath(); ctx.moveTo(-32, -9); ctx.lineTo(34, -3); ctx.lineTo(34, 0); ctx.lineTo(-32, -4); ctx.closePath(); ctx.fill();
-
-    ctx.fillStyle = accent;
-    ctx.fillRect(-20, -10, 16, 4); ctx.fillRect(-20, 6, 16, 4);
+    ctx.restore();
+    ctx.strokeStyle = '#090c12'; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-36, -13); ctx.lineTo(2, -13);
+    ctx.quadraticCurveTo(18, -11, 44, -5); ctx.lineTo(44, 5);
+    ctx.quadraticCurveTo(18, 11, 2, 13); ctx.lineTo(-36, 13);
+    ctx.closePath(); ctx.stroke();
 
     if (opts.engineOnFire) {
       ctx.fillStyle = 'rgba(255, 84, 0, 0.72)';

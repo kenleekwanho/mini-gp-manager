@@ -52,7 +52,11 @@ export function loadGameState() {
       const rById = new Map(RIVAL_TEAMS.map(t => [t.id, t]));
       for (const rt of parsed.rivalTeams) {
         const latest = rById.get(rt.id);
-        if (latest && !rt.bodyParts) rt.bodyParts = { ...latest.bodyParts };
+        if (latest) {
+          rt.colors = { ...latest.colors };
+          rt.pattern = latest.pattern;
+          if (!rt.bodyParts) rt.bodyParts = { ...latest.bodyParts };
+        }
       }
     }
     if (parsed && Array.isArray(parsed.drivers)) {
