@@ -509,6 +509,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
               <button class="spd-btn" data-spd="4">4x</button>
               <button class="spd-btn" data-spd="8">8x</button>
               <button class="spd-btn" id="btn-autopause" title="突發事件自動暫停">🛑</button>
+              <button class="spd-btn" id="btn-skip-race" title="直接跳過比賽至結果" style="color:#ffd43b;">⏭</button>
             </div>
           </div>
           <div class="flag-banner flag-GREEN" id="live-flag-banner">
@@ -645,6 +646,55 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       ctxState.autoPauseEvent = !ctxState.autoPauseEvent;
       updateSpeedButtonsUI();
       actions.toast(ctxState.autoPauseEvent ? '🛑 已開啟：安全車/降雨時自動暫停' : '⚡ 已切換：安全車/降雨時自動降回 1x', 'info');
+    });
+
+    // Skip directly to Race Result (fast-forward simulation with AI Pit Engineer assist!)
+    rootEl.querySelector('#btn-skip-race').addEventListener('click', () => {
+      if (sim.finished) return;
+      sfx.playClick();
+      const wasPaused = ctxState.paused;
+      ctxState.paused = true;
+      updateSpeedButtonsUI();
+
+      const curLap = sim.getLeaderLap();
+      const modalHtml = `
+        <div class="col" style="gap:10px;">
+          <div style="font-size:16px; font-weight:900; color:#ffd43b;">⏭ 直接跳過至比賽結果？</div>
+          <div class="card" style="background:#0e1420; border:1px solid var(--border-hi); padding:9px 10px; font-size:11.5px; line-height:1.5;">
+            目前進度：<strong>LAP ${curLap}/${sim.totalLaps}</strong>（${circuit.flag} ${circuit.name}）<br/>
+            跳過後，車隊比賽工程師將自動接管剩餘圈數的<strong>換胎策略、雨戰換胎、ERS 與節奏控管</strong>，並瞬間模擬至方格旗衝線、直接進入頒獎台與結算畫面！
+          </div>
+          <div class="grid-2" style="gap:8px;">
+            <button id="btn-skip-cancel" class="btn btn-ghost">繼續指揮</button>
+            <button id="btn-skip-confirm" class="btn btn-gold">⏭ 立即跳過至結果</button>
+          </div>
+        </div>
+      `;
+
+      let confirmed = false;
+      actions.openModal(modalHtml, { centered: true }, () => {
+        if (!confirmed && !ctxState.destroyed && !sim.finished) {
+          ctxState.paused = wasPaused;
+          updateSpeedButtonsUI();
+        }
+      });
+
+      document.getElementById('btn-skip-cancel')?.addEventListener('click', () => {
+        sfx.playClick();
+        actions.closeModal();
+      });
+
+      document.getElementById('btn-skip-confirm')?.addEventListener('click', () => {
+        confirmed = true;
+        sfx.playFanfare();
+        actions.closeModal();
+        clearEventRestoreTimer();
+        ctxState.incidentCam = null;
+        ctxState.pendingRedFlagReason = null;
+        ctxState.pitDrawerCarId = null;
+        rootContainer.querySelector('#start-lights-overlay')?.remove();
+        sim.simulateToFinish();
+      });
     });
 
     // Skip Incident Cutaway button

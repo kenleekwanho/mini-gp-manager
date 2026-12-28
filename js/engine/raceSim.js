@@ -1829,6 +1829,47 @@ export class RaceSimulator {
     }
   }
 
+  // Instant Fast-Forward Simulation to Checkered Flag (auto-manages player pit/weather strategy & Red Flags cleanly!)
+  simulateToFinish() {
+    if (this.finished) return;
+
+    // Enable AI race engineer assist on surviving player cars so tyres & rain pits are handled smartly
+    for (const c of this.cars) {
+      if (c.isPlayer && !c.dnf && !c.finishedRace) {
+        c.autoMode = true;
+      }
+    }
+
+    // Silence live UI/audio/cutaway callbacks during fast-forward while preserving onFinish
+    const savedCallbacks = { ...this.callbacks };
+    this.callbacks = {
+      onFinish: savedCallbacks.onFinish
+    };
+
+    const maxTicks = 5000;
+    let ticks = 0;
+    while (!this.finished && ticks < maxTicks) {
+      ticks++;
+      if (this.flag === 'RED') {
+        const autoChoices = {};
+        const lapsLeft = Math.max(1, this.totalLaps - this.getLeaderLap());
+        for (const c of this.cars) {
+          if (!c.isPlayer || c.dnf || c.finishedRace) continue;
+          if (this.wetness >= 60) autoChoices[c.id] = 'W';
+          else if (this.wetness >= 22) autoChoices[c.id] = 'I';
+          else autoChoices[c.id] = this.pickAIDryNextTyre(c, lapsLeft);
+        }
+        this.resumeFromRedFlag(autoChoices);
+      }
+      this.step(2.4);
+    }
+
+    this.callbacks = savedCallbacks;
+    if (!this.finished) {
+      this.finishRace();
+    }
+  }
+
   finishRace() {
     if (this.finished) return;
     this.finished = true;
