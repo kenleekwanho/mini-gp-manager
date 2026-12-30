@@ -714,16 +714,6 @@ export function drawChibiCarTopDown(ctx, x, y, angle, car, scale = 1, opts = {})
     ctx.quadraticCurveTo(16.6, 0, 13.2, -fwSpan / 2);
     ctx.closePath();
     ctx.fill();
-  } else if (style === 'chrome_mclaren') {
-    // McLaren Iconic 4-Color Google Chrome Wheel Covers!
-    innerRim = `
-      <circle r="${rr.toFixed(1)}" fill="#111317" stroke="#080b10" stroke-width="2.2"/>
-      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#EA4335" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(-45)"/>
-      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#FBBC05" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(45)"/>
-      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#34A853" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(135)"/>
-      <circle r="${(rr * 0.72).toFixed(1)}" fill="none" stroke="#4285F4" stroke-width="3" stroke-dasharray="${(rr * 1.1).toFixed(1)} 99" transform="rotate(225)"/>
-      <circle r="4.2" fill="#080b10" stroke="#FF8000" stroke-width="1.8"/>
-    `;
   } else {
     roundRect(ctx, 10.5, -fwSpan / 2, 3.4, fwSpan, 1.3);
     ctx.fill();
