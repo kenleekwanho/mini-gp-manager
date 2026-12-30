@@ -2,11 +2,11 @@
 
 import {
   loadGameState, createNewCareer, clearGameState, startNextSeason
-} from './state.js';
+} from './state.js?v=20261230g';
 import { renderOnboarding } from './ui/onboarding.js';
-import { renderDashboard } from './ui/dashboard.js?v=20261230d';
+import { renderDashboard } from './ui/dashboard.js?v=20261230g';
 import { renderGarage } from './ui/garage.js?v=20261230d';
-import { renderStaff } from './ui/staff.js?v=20261230f';
+import { renderStaff } from './ui/staff.js?v=20261230g';
 import { renderFinanceView } from './ui/financeView.js';
 import { renderCalendarView } from './ui/calendarView.js';
 import { mountRaceWeekend } from './ui/raceView.js?v=20261230e';
@@ -86,6 +86,26 @@ const actions = {
       showToast(`🏆 領取賽季分紅 +$${res.seasonPrize.toFixed(1)}M，第 ${state.season} 賽季開跑！`, 'success');
     }
     renderApp();
+    if (!res.fired && res.sillySeasonLogs?.length > 0) {
+      openModal(`
+        <div class="col" style="gap:9px;">
+          <div class="row-between">
+            <div class="card-title">📰 第 ${state.season} 賽季・休賽季合約與轉會快報</div>
+            <button class="icon-btn" id="m-close">✕</button>
+          </div>
+          <div class="col" style="gap:5px;">
+            ${res.sillySeasonLogs.map(line => `
+              <div style="background:#0e1420; border:1px solid var(--border); border-radius:9px; padding:7px 9px; font-size:11.5px; line-height:1.45;">
+                ${line}
+              </div>
+            `).join('')}
+          </div>
+          <button id="m-ok" class="btn btn-primary btn-block" style="padding:11px;">🏁 確認名單・展開新賽季</button>
+        </div>
+      `, true);
+      document.getElementById('m-close')?.addEventListener('click', closeModal);
+      document.getElementById('m-ok')?.addEventListener('click', closeModal);
+    }
   }
 };
 

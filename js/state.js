@@ -61,12 +61,24 @@ export function loadGameState() {
     }
     if (parsed && Array.isArray(parsed.drivers)) {
       const dById = new Map(DRIVERS_DATA.map(d => [d.id, d]));
+      const pIds = parsed.playerTeam?.driverIds || [];
       for (const d of parsed.drivers) {
         const latest = dById.get(d.id);
         if (latest) {
           if (d.starts === undefined) d.starts = latest.starts;
           if (!d.look) d.look = { ...latest.look };
         }
+        if (d.contractYears === undefined) {
+          if (d.teamId === 'player') {
+            d.contractYears = pIds.indexOf(d.id) === 0 ? 1 : 2;
+          } else if (d.teamId) {
+            d.contractYears = ((d.number || 1) % 3) + 1;
+          } else {
+            d.contractYears = 0;
+          }
+        }
+        if (d.leavingToTeamId === undefined) d.leavingToTeamId = null;
+        if (d.renewalRefusedSeason === undefined) d.renewalRefusedSeason = null;
       }
     }
     if (parsed && parsed.finance) {
@@ -120,17 +132,22 @@ export function createNewCareer(config) {
     ...d,
     helmet: { ...d.helmet },
     look: { ...d.look },
+    contractYears: d.teamId ? (((d.number || 1) % 3) + 1) : 0,
+    leavingToTeamId: null,
+    renewalRefusedSeason: null,
     xp: 0,
     seasonPoints: 0,
     seasonWins: 0,
     seasonPodiums: 0
   }));
 
-  // Assign player's 2 selected drivers
+  // Assign player's 2 selected drivers (Car 1: 1-year contract so renewal gameplay engages early; Car 2: 2-year)
   const chosenIds = driverIds.slice(0, 2);
   for (const d of drivers) {
-    if (chosenIds.includes(d.id)) {
+    const slot = chosenIds.indexOf(d.id);
+    if (slot !== -1) {
       d.teamId = 'player';
+      d.contractYears = slot === 0 ? 1 : 2;
     }
   }
 
@@ -365,6 +382,115 @@ export function startNextSeason(state) {
     }
   }
 
+  // === Off-Season Driver Contracts Expiry & Silly Season Transfers ===
+  const sillySeasonLogs = [];
+  const wccOrder = wcc.map(x => x.team.id);
+
+  // 1. Tick down remaining contract years for all contracted drivers
+  for (const d of state.drivers) {
+    if (d.teamId && d.contractYears > 0) {
+      d.contractYears -= 1;
+    }
+  }
+
+  // 2. Process Player Team expiring / departing drivers!
+  for (let slot = 0; slot < state.playerTeam.driverIds.length; slot++) {
+    const drvId = state.playerTeam.driverIds[slot];
+    const drv = state.drivers.find(d => d.id === drvId);
+    if (!drv) continue;
+
+    const isLeaving = Boolean(drv.leavingToTeamId) || (drv.contractYears <= 0);
+    if (!isLeaving) continue;
+
+    const ovr = getDriverOverall(drv);
+    let targetRival = drv.leavingToTeamId
+      ? state.rivalTeams.find(t => t.id === drv.leavingToTeamId)
+      : null;
+
+    // If contract expired unrenewed, check if a stronger rival team poaches him!
+    if (!targetRival) {
+      const betterRivals = state.rivalTeams
+        .filter(t => wccOrder.indexOf(t.id) < playerWccIdx || getTeamCarOverall(t) > getTeamCarOverall(state.playerTeam))
+        .sort((a, b) => getTeamCarOverall(b) - getTeamCarOverall(a));
+      for (const rt of betterRivals) {
+        const rtDrivers = state.drivers.filter(x => x.teamId === rt.id);
+        const weakest = rtDrivers.sort((a, b) => getDriverOverall(a) - getDriverOverall(b))[0];
+        if (weakest && ovr >= getDriverOverall(weakest) - 2) {
+          targetRival = rt;
+          break;
+        }
+      }
+    }
+
+    // Move departing player driver to poaching rival (or free agency)
+    let displacedDriver = null;
+    if (targetRival) {
+      const rtDrivers = state.drivers.filter(x => x.teamId === targetRival.id).sort((a, b) => getDriverOverall(a) - getDriverOverall(b));
+      displacedDriver = rtDrivers[0] || null;
+      if (displacedDriver) {
+        displacedDriver.teamId = null;
+        displacedDriver.contractYears = 0;
+      }
+      drv.teamId = targetRival.id;
+      drv.contractYears = 2;
+      drv.leavingToTeamId = null;
+      drv.renewalRefusedSeason = null;
+      sillySeasonLogs.push(`💔 ${drv.zhName} (OVR ${ovr}) 合約期滿離隊，正式轉投【${targetRival.zhName}】！`);
+    } else {
+      drv.teamId = null;
+      drv.contractYears = 0;
+      drv.leavingToTeamId = null;
+      drv.renewalRefusedSeason = null;
+      sillySeasonLogs.push(`🚪 ${drv.zhName} 合約到期未續約，已成為自由車手離隊！`);
+    }
+
+    // Fill vacant player seat with best available willing free agent (1-year emergency deal) so team always fields 2 cars
+    const freePool = state.drivers
+      .filter(x => x.teamId === null && x.id !== drv.id)
+      .sort((a, b) => getDriverOverall(b) - getDriverOverall(a));
+    const replacement = freePool.find(x => getDriverOverall(x) <= Math.max(83, getTeamCarOverall(state.playerTeam) + 4)) || freePool[0] || displacedDriver;
+    if (replacement) {
+      replacement.teamId = 'player';
+      replacement.contractYears = 1;
+      replacement.leavingToTeamId = null;
+      replacement.renewalRefusedSeason = null;
+      state.playerTeam.driverIds[slot] = replacement.id;
+      sillySeasonLogs.push(`✍️ 緊急遞補 Car ${slot + 1}：簽下自由車手 ${replacement.zhName}（OVR ${getDriverOverall(replacement)}・1年短約）`);
+    }
+  }
+
+  // 3. Rival Grid Silly Season: renew or swap expired rival drivers
+  const expiredRivals = state.drivers.filter(d => d.teamId && d.teamId !== 'player' && d.contractYears <= 0);
+  for (const rd of expiredRivals) {
+    if (Math.random() < 0.72) {
+      rd.contractYears = 1 + Math.floor(Math.random() * 2);
+    } else {
+      // Swap with a strong free agent
+      const fa = state.drivers
+        .filter(x => x.teamId === null)
+        .sort((a, b) => getDriverOverall(b) - getDriverOverall(a))[0];
+      if (fa && getDriverOverall(fa) >= getDriverOverall(rd) - 3) {
+        const oldTeam = state.rivalTeams.find(t => t.id === rd.teamId);
+        fa.teamId = rd.teamId;
+        fa.contractYears = 2;
+        rd.teamId = null;
+        rd.contractYears = 0;
+        if (oldTeam) {
+          sillySeasonLogs.push(`🔄 圍場轉會：${oldTeam.zhName} 簽下 ${fa.zhName} 取代合約到期的 ${rd.zhName}`);
+        }
+      } else {
+        rd.contractYears = 1;
+      }
+    }
+  }
+
+  // Reset renewal refusal flags for the brand new season
+  for (const d of state.drivers) {
+    if (d.teamId === 'player') {
+      d.renewalRefusedSeason = null;
+    }
+  }
+
   // Reset Cost Cap & set new Board target
   const isShort = state.calendarMode === 'short';
   state.finance.costCapLimit = isShort ? 62.0 : 120.0;
@@ -385,5 +511,5 @@ export function startNextSeason(state) {
     : `第 ${state.season} 賽季：車隊積分榜第 ${nextTarget} 名以上`;
 
   saveGameState(state);
-  return { seasonPrize, fired: false };
+  return { seasonPrize, fired: false, sillySeasonLogs };
 }

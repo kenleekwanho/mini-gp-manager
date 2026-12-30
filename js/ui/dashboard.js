@@ -2,8 +2,8 @@
 
 import {
   getCurrentRound, getPlayerDrivers, getWCCStandings, getWDCStandings,
-  getTeamCarOverall, getPlayerPitStopTime, getGridAverageMetrics
-} from '../state.js';
+  getTeamCarOverall, getPlayerPitStopTime, getGridAverageMetrics, getTeamById
+} from '../state.js?v=20261230g';
 import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import { getActiveSponsor } from '../engine/finance.js';
 import { renderChibiCarGarageSVG, renderCircuitMiniSVG, renderCarHexRadarSVG } from '../art/chibiCarSvg.js';
@@ -60,6 +60,12 @@ export function renderDashboard(container, state, actions) {
             車手總冠軍：${wdc[0]?.zhName || '-'} (${wdc[0]?.seasonPoints || 0} 分)<br/>
             車隊總冠軍：${wcc[0]?.team.zhName || '-'} (${wcc[0]?.points || 0} 分)
           </div>
+          ${drivers.some(d => (d.contractYears ?? 1) <= 1 && !d.leavingToTeamId) ? `
+            <div style="background:rgba(255,30,60,0.16); border:1px solid rgba(255,212,59,0.55); border-radius:9px; padding:7px 9px; margin-bottom:9px; font-size:11px; color:#fde68a;">
+              ⚠️ <strong>合約到期警示：</strong>${drivers.filter(d => (d.contractYears ?? 1) <= 1 && !d.leavingToTeamId).map(d => d.zhName).join('、')} 合約即將到期，請先至「車手」安排續約，否則進入新賽季將會離隊！
+              <button class="btn btn-sm btn-gold" data-goto="staff" style="margin-top:6px; width:100%;">📝 立即前往安排續約</button>
+            </div>
+          ` : ''}
           <button id="dash-next-season" class="btn btn-gold btn-block">🎉 領取賽季分紅・開啟第 ${state.season + 1} 賽季</button>
         </div>
       `}
@@ -130,11 +136,22 @@ export function renderDashboard(container, state, actions) {
       <div class="card">
         <div class="row-between" style="margin-bottom:6px;">
           <div class="card-title">🧑‍🚀 現役雙車手</div>
-          <button class="btn btn-sm btn-ghost" data-goto="staff">轉會 / 特訓 →</button>
+          <button class="btn btn-sm btn-ghost" data-goto="staff">續約 / 轉會 →</button>
         </div>
+        ${drivers.some(d => (d.contractYears ?? 1) <= 1 || d.leavingToTeamId) ? `
+          <div style="background:rgba(255,212,59,0.12); border:1px solid rgba(255,212,59,0.45); border-radius:8px; padding:5px 8px; margin-bottom:7px; font-size:10px; color:#fde68a; display:flex; align-items:center; justify-content:space-between; gap:6px;">
+            <span>⚠️ 有車手合約進入最終季，請留意續約！</span>
+            <button class="btn btn-sm btn-gold" data-goto="staff" style="padding:3px 7px; font-size:9.5px;">續約</button>
+          </div>
+        ` : ''}
         <div class="grid-2">
-          ${drivers.map((d, idx) => `
-            <div style="background:#0f1420; border:1px solid var(--border); border-radius:10px; padding:8px;">
+          ${drivers.map((d, idx) => {
+            const yrs = d.contractYears ?? 1;
+            const lvTeam = d.leavingToTeamId ? getTeamById(state, d.leavingToTeamId) : null;
+            const cLabel = lvTeam ? `🚪轉${lvTeam.short}` : yrs <= 1 ? '⚠️剩1季' : `📄${yrs}季`;
+            const cColor = lvTeam ? '#ff4d6d' : yrs <= 1 ? '#ffd43b' : 'var(--text-dim)';
+            return `
+            <div style="background:#0f1420; border:1px solid ${yrs <= 1 || lvTeam ? 'rgba(255,212,59,0.45)' : 'var(--border)'}; border-radius:10px; padding:8px;">
               <div class="row" style="gap:7px;">
                 ${renderChibiDriverPortraitSVG(d, { size: 42, showNumber: true, suitColor: state.playerTeam.colors.primary })}
                 <div style="min-width:0;">
@@ -144,10 +161,11 @@ export function renderDashboard(container, state, actions) {
               </div>
               <div class="row-between text-dim" style="margin-top:6px;">
                 <span>積分 <strong style="color:#fff;">${d.seasonPoints}</strong></span>
-                <span>保胎 ${d.tyreMgmt}</span>
+                <span class="mono" style="color:${cColor}; font-weight:800;">${cLabel}</span>
               </div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </div>
     </div>

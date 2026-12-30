@@ -1,10 +1,13 @@
 // 車手培育（Q版大頭照＋六邊形能力雷達圖）、真實 F1 車手轉會市場 & 4 大部門工程師招募
 
-import { getPlayerDrivers, getEngineerByRole, getTeamById, saveGameState } from '../state.js';
+import { getPlayerDrivers, getEngineerByRole, getTeamById, getTeamCarOverall, saveGameState } from '../state.js?v=20261230g';
 import { getDriverOverall } from '../data/drivers.js';
 import { ENGINEER_ROLES, ENGINEERS_POOL } from '../data/engineers.js?v=20261230e';
 import { recordSpend } from '../engine/finance.js';
-import { evaluateDriverTransfer } from '../engine/transfers.js';
+import {
+  evaluateDriverTransfer, getContractSignTerms,
+  findPoachingRivalTeam, RENEWAL_OFFER_TIERS, evaluateDriverRenewal
+} from '../engine/transfers.js?v=20261230g';
 import {
   renderChibiDriverPortraitSVG,
   renderDriverHexRadarSVG,
@@ -199,7 +202,17 @@ export function renderStaff(container, state, actions) {
     });
   });
 
-  // Sign / Poach real driver (opens modal with Q版大頭照 + 六邊形雷達圖)
+  // Renew active driver contract modal
+  container.querySelectorAll('[data-renew-drv]').forEach(b => {
+    b.addEventListener('click', () => {
+      const drv = state.drivers.find(d => d.id === b.dataset.renewDrv);
+      if (!drv) return;
+      sfx.playClick();
+      openDriverRenewalModal(state, drv, actions);
+    });
+  });
+
+  // Sign / Poach real driver (opens modal with Q版大頭照 + 六邊形雷達圖 + 1~3年合約選擇)
   container.querySelectorAll('[data-sign-drv]').forEach(b => {
     b.addEventListener('click', () => {
       const target = state.drivers.find(d => d.id === b.dataset.signDrv);
@@ -236,23 +249,51 @@ function renderDriversSection(state, playerDrivers) {
     .sort((a, b) => getDriverOverall(b) - getDriverOverall(a));
 
   return `
-    <div class="card-title">🏆 現役先發雙車手（六維雷達能力）</div>
+    <div class="card-title">🏆 現役先發雙車手（六維雷達能力與合約）</div>
     ${playerDrivers.map((d, idx) => {
       const tp = getDriverTrainingProfile(state, d);
       const rateColor = tp.successRate >= 100 ? '#22e584' : tp.successRate >= 80 ? '#00e5ff' : tp.successRate >= 45 ? '#ffd43b' : '#ff4d6d';
+      const yrs = d.contractYears ?? 1;
+      const leavingTeam = d.leavingToTeamId ? getTeamById(state, d.leavingToTeamId) : null;
+      const poaching = !leavingTeam && yrs <= 1 ? findPoachingRivalTeam(state, d) : null;
+      const contractBadge = leavingTeam
+        ? `<span class="badge badge-red">🚪 季末轉投 ${leavingTeam.zhName}</span>`
+        : yrs <= 1
+          ? `<span class="badge badge-gold">⚠️ 合約最終季</span>`
+          : `<span class="badge badge-cyan">📄 合約剩 ${yrs} 季</span>`;
+
       return `
-      <div class="card col" style="gap:8px;">
+      <div class="card col" style="gap:8px; ${leavingTeam ? 'border-color:rgba(255,30,60,0.55);' : yrs <= 1 ? 'border-color:rgba(255,212,59,0.5);' : ''}">
         <div class="row-between">
-          <div class="row" style="gap:10px;">
+          <div class="row" style="gap:10px; min-width:0;">
             ${renderChibiDriverPortraitSVG(d, { size: 54, showNumber: true, suitColor: mySuit })}
-            <div>
+            <div style="min-width:0;">
               <div style="font-size:15px; font-weight:900;">${d.zhName} <span class="mono text-cyan">${d.code}</span></div>
-              <div class="text-dim">${d.name}</div>
-              <div class="text-dim" style="margin-top:2px;">Car ${idx + 1}・${d.age} 歲・年薪 $${d.salary}M・本季 <strong style="color:#fff;">${d.seasonPoints}</strong> 分</div>
+              <div class="row" style="gap:5px; flex-wrap:wrap; margin-top:2px;">
+                ${contractBadge}
+                <span class="text-dim">${d.age}歲・$${d.salary}M/季</span>
+              </div>
+              <div class="text-dim" style="margin-top:2px;">Car ${idx + 1}・本季 <strong style="color:#fff;">${d.seasonPoints}</strong> 分</div>
             </div>
           </div>
-          <span class="badge badge-gold mono" style="font-size:12px; padding:4px 8px;">OVR ${tp.ovr}</span>
+          <span class="badge badge-gold mono" style="font-size:12px; padding:4px 8px; flex-shrink:0;">OVR ${tp.ovr}</span>
         </div>
+
+        ${leavingTeam ? `
+          <div style="background:rgba(255,30,60,0.12); border:1px solid rgba(255,30,60,0.5); border-radius:9px; padding:6px 8px; font-size:10.5px; color:#fda4af; font-weight:700;">
+            💔 ${d.zhName} 已拒絕續約並簽署季末轉會【${leavingTeam.zhName}】，請提前在下方市場物色替代車手！
+          </div>
+        ` : yrs <= 1 ? `
+          <div style="background:rgba(255,212,59,0.1); border:1px solid rgba(255,212,59,0.45); border-radius:9px; padding:6px 8px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="font-size:10.5px; line-height:1.35;">
+              <strong style="color:#ffd43b;">📝 本季末合約到期</strong>
+              <div class="text-dim" style="font-size:9.5px;">${poaching ? `🚨 傳聞【${poaching.zhName}】有意挖角！未續約將離隊` : '到期前未續約將離隊或轉投其他車隊'}</div>
+            </div>
+            <button class="btn btn-sm btn-gold" data-renew-drv="${d.id}" style="flex-shrink:0; padding:6px 9px;">
+              ${d.renewalRefusedSeason === state.season ? '已婉拒' : '📝 續約談判'}
+            </button>
+          </div>
+        ` : ''}
 
         <!-- 六邊形能力雷達圖 -->
         <div style="background:#0d121d; border:1px solid var(--border); border-radius:12px; padding:4px 0;">
@@ -373,11 +414,12 @@ function renderEngineersSection(state) {
   `;
 }
 
-function openDriverSignModal(state, target, actions) {
+function openDriverSignModal(state, target, actions, chosenYears = 2) {
   const playerDrivers = getPlayerDrivers(state);
   const curTeam = target.teamId ? getTeamById(state, target.teamId) : null;
   const ovr = getDriverOverall(target);
   const ev = evaluateDriverTransfer(state, target);
+  const terms = getContractSignTerms(state, target, ev, chosenYears);
 
   actions.openModal(`
     <div class="col" style="gap:8px;">
@@ -389,15 +431,38 @@ function openDriverSignModal(state, target, actions) {
         ${renderChibiDriverPortraitSVG(target, { size: 52, showNumber: true, suitColor: curTeam?.colors?.primary || null })}
         <div>
           <div style="font-size:14.5px; font-weight:900;">${target.zhName} <span class="badge badge-gold mono">OVR ${ovr}</span></div>
-          <div class="text-dim">${target.name}・${target.age} 歲・${curTeam ? curTeam.zhName : '自由車手'}</div>
+          <div class="text-dim">${target.name}・${target.age} 歲・${curTeam ? `${curTeam.zhName}（合約剩${target.contractYears || 1}季）` : '自由車手'}</div>
           <div class="text-gold mono" style="font-size:11px; font-weight:800; margin-top:2px;">
-            ${ev.status === 'premium' ? `溢價挖角費 $${ev.requiredFee}M (原$${target.buyout}M)` : `簽約/違約金 $${ev.requiredFee}M`}・年薪 $${target.salary}M/季
+            ${terms.years} 年約簽約金 $${terms.fee}M・年薪 $${terms.salary}M/季
           </div>
         </div>
       </div>
 
       <div style="background:#0d121d; border:1px solid var(--border); border-radius:12px; padding:2px 0;">
-        ${renderDriverHexRadarSVG(target, { size: 178, color: curTeam?.colors?.accent || '#00e5ff' })}
+        ${renderDriverHexRadarSVG(target, { size: 162, color: curTeam?.colors?.accent || '#00e5ff' })}
+      </div>
+
+      <!-- 簽約合約年期選擇（1年／2年／3年） -->
+      <div class="col" style="gap:4px;">
+        <div class="row-between" style="font-size:11px;">
+          <strong>📄 選擇簽約年期</strong>
+          <span class="text-dim" style="font-size:10px;">${terms.termBlocked ? '⚠️ 該年期遭拒' : '年期愈長・年薪愈省'}</span>
+        </div>
+        <div class="grid-3">
+          ${[1, 2, 3].map(y => {
+            const t = getContractSignTerms(state, target, ev, y);
+            const active = chosenYears === y;
+            return `
+              <button type="button" data-sign-years="${y}"
+                style="background:${active ? 'rgba(0,229,255,0.2)' : '#0d121d'}; border:1.5px solid ${active ? '#00e5ff' : t.termBlocked ? 'rgba(255,30,60,0.4)' : 'var(--border)'}; border-radius:9px; padding:6px 4px; color:#fff; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px; font-family:var(--font-sans); opacity:${t.termBlocked ? 0.65 : 1};">
+                <span style="font-size:11.5px; font-weight:900;">${y} 年約${t.termBlocked ? ' ✕' : ''}</span>
+                <span class="mono text-gold" style="font-size:9.5px;">簽 $${t.fee}M</span>
+                <span class="mono text-dim" style="font-size:9px;">薪 $${t.salary}M</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <div class="text-dim" style="font-size:10px; color:${terms.termBlocked ? '#ff6b81' : 'var(--text-dim)'};">${terms.termNote}</div>
       </div>
 
       <!-- 轉會意願與條件檢核 -->
@@ -419,14 +484,14 @@ function openDriverSignModal(state, target, actions) {
         </div>
       </div>
 
-      ${!ev.canAfford && ev.status !== 'refused' ? `
-        <div class="badge badge-red" style="justify-content:center; padding:6px;">💸 資金不足（支付 $${ev.requiredFee}M 將直接觸發破產）</div>
+      ${!terms.canAfford && ev.status !== 'refused' ? `
+        <div class="badge badge-red" style="justify-content:center; padding:6px;">💸 資金不足（支付 $${terms.fee}M 將直接觸發破產）</div>
       ` : ''}
 
       <div class="grid-2">
         ${playerDrivers.map((pd, idx) => `
-          <button class="btn ${ev.canSign ? (ev.status === 'premium' ? 'btn-gold' : 'btn-primary') : 'btn-ghost'}" data-replace-slot="${idx}" ${ev.canSign ? '' : 'disabled'} style="flex-direction:column; gap:2px; padding:8px 6px;">
-            <div>${ev.status === 'refused' ? '無法簽約' : `取代 Car ${idx + 1}`}</div>
+          <button class="btn ${terms.canSign ? (ev.status === 'premium' ? 'btn-gold' : 'btn-primary') : 'btn-ghost'}" data-replace-slot="${idx}" ${terms.canSign ? '' : 'disabled'} style="flex-direction:column; gap:2px; padding:8px 6px;">
+            <div>${ev.status === 'refused' ? '無法簽約' : terms.termBlocked ? '請改選 1~2 年約' : `簽 ${terms.years} 年・取代 Car ${idx + 1}`}</div>
             <div style="font-size:10.5px; opacity:0.85;">${pd.zhName} (OVR ${getDriverOverall(pd)})</div>
           </button>
         `).join('')}
@@ -435,25 +500,175 @@ function openDriverSignModal(state, target, actions) {
   `, true);
 
   document.getElementById('m-close')?.addEventListener('click', actions.closeModal);
+  document.querySelectorAll('[data-sign-years]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      sfx.playClick();
+      openDriverSignModal(state, target, actions, Number(btn.dataset.signYears));
+    });
+  });
+
   document.querySelectorAll('[data-replace-slot]').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (!ev.canSign) return;
+      if (!terms.canSign) return;
       const slot = Number(btn.dataset.replaceSlot);
       const oldDrvId = state.playerTeam.driverIds[slot];
       const oldDrv = state.drivers.find(d => d.id === oldDrvId);
       const rivalTeamId = target.teamId;
 
-      recordSpend(state, ev.requiredFee, `簽約車手：${target.zhName}${ev.status === 'premium' ? '(重金挖角)' : ''}`, false);
+      recordSpend(state, terms.fee, `簽約車手：${target.zhName} (${terms.years}年約)`, false);
 
-      if (oldDrv) oldDrv.teamId = rivalTeamId;
+      if (oldDrv) {
+        oldDrv.teamId = rivalTeamId;
+        oldDrv.contractYears = rivalTeamId ? 1 : 0;
+        oldDrv.leavingToTeamId = null;
+        oldDrv.renewalRefusedSeason = null;
+      }
       target.teamId = 'player';
+      target.contractYears = terms.years;
+      target.salary = terms.salary;
+      target.leavingToTeamId = null;
+      target.renewalRefusedSeason = null;
       state.playerTeam.driverIds[slot] = target.id;
 
       saveGameState(state);
       sfx.playFanfare();
       actions.closeModal();
-      actions.toast(`🎉 重磅官宣！${target.zhName} 正式加盟 ${state.playerTeam.name}！`, 'success');
+      actions.toast(`🎉 重磅官宣！${target.zhName} 簽下 ${terms.years} 年約（年薪 $${terms.salary}M）正式加盟！`, 'success');
       actions.rerender();
     });
+  });
+}
+
+// 車手合約續約談判彈窗（車手會依車隊競爭力、對手挖角與報價決定同意或拒絕離隊！）
+function openDriverRenewalModal(state, driver, actions, offerYears = 2, offerTierId = 'standard') {
+  const ovr = getDriverOverall(driver);
+  const ev = evaluateDriverRenewal(state, driver, offerYears, offerTierId);
+  const moodCol = ev.willingnessPct >= 80 ? '#22e584' : ev.willingnessPct >= 55 ? '#ffd43b' : '#ff4d6d';
+
+  actions.openModal(`
+    <div class="col" style="gap:9px;">
+      <div class="row-between">
+        <div class="card-title">📝 車手合約續約談判</div>
+        <button class="icon-btn" id="m-close">✕</button>
+      </div>
+
+      <div class="row-between" style="background:#0f1420; padding:9px; border-radius:12px;">
+        <div class="row" style="gap:9px;">
+          ${renderChibiDriverPortraitSVG(driver, { size: 48, showNumber: true, suitColor: state.playerTeam.colors.primary })}
+          <div>
+            <div style="font-size:14px; font-weight:900;">${driver.zhName} <span class="badge badge-gold mono">OVR ${ovr}</span></div>
+            <div class="text-dim">目前合約：剩 ${driver.contractYears ?? 1} 季・年薪 $${driver.salary}M</div>
+          </div>
+        </div>
+      </div>
+
+      ${ev.poachingRival ? `
+        <div style="background:rgba(255,30,60,0.14); border:1px solid rgba(255,30,60,0.5); border-radius:10px; padding:7px 9px; font-size:10.5px; color:#fecdd3;">
+          🚨 <strong>豪門挖角情報：</strong>【${ev.poachingRival.zhName}】（戰車評分 ${getTeamCarOverall(ev.poachingRival)}）正私下招攬 ${driver.zhName}！若續約破局他將直接於季末轉投該隊！
+        </div>
+      ` : ''}
+
+      <!-- 續約年期選擇 -->
+      <div class="col" style="gap:4px;">
+        <div style="font-size:11px; font-weight:800;">📄 續約延長年期</div>
+        <div class="grid-3">
+          ${[1, 2, 3].map(y => `
+            <button type="button" data-rn-years="${y}"
+              style="background:${offerYears === y ? 'rgba(0,229,255,0.2)' : '#0d121d'}; border:1.5px solid ${offerYears === y ? '#00e5ff' : 'var(--border)'}; border-radius:9px; padding:7px 4px; color:#fff; cursor:pointer; font-family:var(--font-sans); font-size:11.5px; font-weight:900;">
+              +${y} 年約
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- 報價誠意方案 -->
+      <div class="col" style="gap:4px;">
+        <div style="font-size:11px; font-weight:800;">💰 薪資與簽約獎金誠意</div>
+        <div class="grid-3">
+          ${RENEWAL_OFFER_TIERS.map(t => {
+            const sub = evaluateDriverRenewal(state, driver, offerYears, t.id);
+            const active = offerTierId === t.id;
+            return `
+              <button type="button" data-rn-tier="${t.id}"
+                style="background:${active ? 'rgba(255,212,59,0.2)' : '#0d121d'}; border:1.5px solid ${active ? '#ffd43b' : 'var(--border)'}; border-radius:9px; padding:6px 3px; color:#fff; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px; font-family:var(--font-sans);">
+                <span style="font-size:10.5px; font-weight:900;">${t.icon}${t.name}</span>
+                <span class="mono text-gold" style="font-size:9px;">獎 $${sub.signingBonus}M</span>
+                <span class="mono text-dim" style="font-size:9px;">薪 $${sub.newSalary}M</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- 車手續約意願評估 -->
+      <div class="card col" style="gap:5px; padding:9px 10px; background:#0d121d; border-color:${moodCol}66;">
+        <div class="row-between">
+          <strong style="font-size:11.5px;">📊 車手點頭續約機率</strong>
+          <span class="mono" style="font-size:14px; font-weight:900; color:${moodCol};">${ev.willingnessPct}%</span>
+        </div>
+        <div class="bar-track" style="height:7px;">
+          <div class="bar-fill" style="width:${ev.willingnessPct}%; background:${moodCol};"></div>
+        </div>
+        <div class="text-dim" style="font-size:10.5px; color:#e2e8f0; margin-top:2px;">「${ev.quote}」</div>
+        <div class="row-between text-dim mono" style="font-size:10px; margin-top:2px;">
+          <span>立即簽約獎金：$${ev.signingBonus}M</span>
+          <span>續約後年薪：$${ev.newSalary}M/季</span>
+        </div>
+      </div>
+
+      ${!ev.canAfford ? `<div class="badge badge-red" style="justify-content:center; padding:6px;">💸 現金不足支付簽約獎金 $${ev.signingBonus}M</div>` : ''}
+      ${ev.blockedThisSeason ? `<div class="badge badge-red" style="justify-content:center; padding:6px;">💔 本季續約談判已破局，車手將於季末離隊</div>` : ''}
+
+      <button id="btn-submit-renewal" class="btn ${ev.canOffer ? (ev.willingnessPct >= 65 ? 'btn-primary' : 'btn-gold') : 'btn-ghost'} btn-block" ${ev.canOffer ? '' : 'disabled'} style="padding:12px;">
+        ${ev.alreadyLeaving ? '已確認季末離隊' : ev.blockedThisSeason ? '談判已破局' : `✍️ 提出 +${ev.years} 年續約報價（成功率 ${ev.willingnessPct}%）`}
+      </button>
+    </div>
+  `, true);
+
+  document.getElementById('m-close')?.addEventListener('click', actions.closeModal);
+  document.querySelectorAll('[data-rn-years]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      sfx.playClick();
+      openDriverRenewalModal(state, driver, actions, Number(btn.dataset.rnYears), offerTierId);
+    });
+  });
+  document.querySelectorAll('[data-rn-tier]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      sfx.playClick();
+      openDriverRenewalModal(state, driver, actions, offerYears, btn.dataset.rnTier);
+    });
+  });
+
+  document.getElementById('btn-submit-renewal')?.addEventListener('click', () => {
+    if (!ev.canOffer) return;
+    const accepted = (Math.random() * 100) < ev.willingnessPct;
+    if (accepted) {
+      recordSpend(state, ev.signingBonus, `車手續約獎金：${driver.zhName} (+${ev.years}年)`, false);
+      driver.contractYears = Math.min(4, (driver.contractYears ?? 1) + ev.years);
+      driver.salary = ev.newSalary;
+      driver.leavingToTeamId = null;
+      driver.renewalRefusedSeason = null;
+      saveGameState(state);
+      sfx.playFanfare();
+      actions.closeModal();
+      actions.toast(`🎉 續約成功！${driver.zhName} 合約延長至 ${driver.contractYears} 季（年薪 $${ev.newSalary}M）！`, 'success');
+      actions.rerender();
+    } else {
+      driver.renewalRefusedSeason = state.season;
+      if (ev.poachingRival) {
+        driver.leavingToTeamId = ev.poachingRival.id;
+        saveGameState(state);
+        sfx.playFlagAlert(true);
+        actions.closeModal();
+        actions.toast(`💔 續約破局！${driver.zhName} 拒絕續約，宣布季末轉投【${ev.poachingRival.zhName}】！`, 'danger');
+        actions.rerender();
+      } else {
+        saveGameState(state);
+        sfx.playFlagAlert(false);
+        actions.closeModal();
+        actions.toast(`💔 ${driver.zhName} 婉拒了續約報價，合約到期後將成為自由車手離隊！`, 'warn');
+        actions.rerender();
+      }
+    }
   });
 }
