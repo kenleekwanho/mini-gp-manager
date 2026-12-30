@@ -15,6 +15,147 @@ import { sfx } from '../art/audio.js';
 let staffSubTab = 'drivers'; // 'drivers' | 'engineers'
 let marketFilter = 'all'; // 'all' | 'free' | 'stars'
 
+const DRIVER_ATTR_META = [
+  { key: 'pace', label: '速度' },
+  { key: 'tyreMgmt', label: '保胎' },
+  { key: 'racecraft', label: '攻防' },
+  { key: 'wetSkill', label: '雨戰' },
+  { key: 'consistency', label: '穩定' },
+  { key: 'starts', label: '反應' }
+];
+
+// 動態車手特訓模型：數值愈高 -> 費用愈高、單次升幅愈小、90+ 進入瓶頸期並出現訓練失敗機率！
+export function getDriverTrainingProfile(state, drv) {
+  const ovr = getDriverOverall(drv);
+  const simLvl = state.facilities?.simulator || 1;
+  const simBonusPct = (simLvl - 1) * 3; // 模擬器每升 1 級提升 3% 突破成功率
+  const eligibleAttrs = DRIVER_ATTR_META.filter(a => (drv[a.key] ?? 78) < 99);
+  const isMaxed = eligibleAttrs.length === 0;
+
+  let tierLabel = '🌱 新秀成長期';
+  let tierColor = '#22e584';
+  let cost = 1.4;
+  let minTotalGain = 3;
+  let maxTotalGain = 4;
+  let baseSuccess = 100;
+
+  if (ovr < 80) {
+    tierLabel = '🌱 新秀成長期';
+    tierColor = '#22e584';
+    cost = +(1.2 + Math.max(0, ovr - 70) * 0.08).toFixed(1); // $1.2M ~ $1.9M
+    minTotalGain = 3;
+    maxTotalGain = 4;
+    baseSuccess = 100;
+  } else if (ovr < 85) {
+    tierLabel = '🔥 主力進階期';
+    tierColor = '#00e5ff';
+    cost = +(2.2 + (ovr - 80) * 0.25).toFixed(1); // $2.2M ~ $3.2M
+    minTotalGain = 2;
+    maxTotalGain = 3;
+    baseSuccess = 100;
+  } else if (ovr < 90) {
+    tierLabel = '💎 頂尖打磨期';
+    tierColor = '#a78bfa';
+    cost = +(3.6 + (ovr - 85) * 0.45).toFixed(1); // $3.6M ~ $5.4M
+    minTotalGain = 1;
+    maxTotalGain = 2;
+    baseSuccess = 92 - (ovr - 85) * 2; // 92% -> 84%
+  } else if (ovr < 95) {
+    tierLabel = '⚠️ 90+ 巨星瓶頸';
+    tierColor = '#f59e0b';
+    cost = +(6.2 + (ovr - 90) * 0.80).toFixed(1); // $6.2M ~ $9.4M
+    minTotalGain = 1;
+    maxTotalGain = 1;
+    baseSuccess = 62 - (ovr - 90) * 5; // 62% -> 42%
+  } else {
+    tierLabel = '👑 95+ 傳奇極限';
+    tierColor = '#ff4d6d';
+    cost = +(10.5 + (ovr - 95) * 1.20).toFixed(1); // $10.5M ~ $15.3M
+    minTotalGain = 1;
+    maxTotalGain = 1;
+    baseSuccess = Math.max(18, 34 - (ovr - 95) * 4); // 34% -> 18%
+  }
+
+  const maxCap = ovr >= 90 ? 80 : (ovr >= 85 ? 98 : 100);
+  const successRate = isMaxed ? 0 : (baseSuccess >= 100 ? 100 : Math.min(maxCap, baseSuccess + simBonusPct));
+  const gainText = minTotalGain === maxTotalGain ? `+${minTotalGain}` : `+${minTotalGain}~${maxTotalGain}`;
+
+  return {
+    ovr,
+    simLvl,
+    simBonusPct,
+    isMaxed,
+    eligibleAttrs,
+    tierLabel,
+    tierColor,
+    cost,
+    minTotalGain,
+    maxTotalGain,
+    gainText,
+    successRate
+  };
+}
+
+function executeDriverTraining(state, drv) {
+  const prof = getDriverTrainingProfile(state, drv);
+  if (prof.isMaxed) {
+    return { ok: false, success: false, msg: `🏆 ${drv.zhName} 六維能力皆已達 99 巔峰上限！`, capWarning: null };
+  }
+
+  const beforeOvr = prof.ovr;
+  const spend = recordSpend(state, prof.cost, `車手特訓營：${drv.zhName} (OVR ${beforeOvr})`, true);
+  const roll = Math.random() * 100;
+
+  if (roll >= prof.successRate) {
+    saveGameState(state);
+    return {
+      ok: true,
+      success: false,
+      msg: `😅 瓶頸未突破！${drv.zhName} 完成 $${prof.cost}M 高強度特訓但狀態維持現況（成功率 ${prof.successRate}%）`,
+      capWarning: spend.capWarning
+    };
+  }
+
+  // Distribute gain across 1 or 2 non-maxed attributes
+  const totalGain = prof.minTotalGain + Math.floor(Math.random() * (prof.maxTotalGain - prof.minTotalGain + 1));
+  const pool = [...prof.eligibleAttrs];
+  const gains = [];
+  let rem = totalGain;
+
+  if (rem === 1 || pool.length === 1) {
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    const cur = drv[pick.key] ?? 78;
+    const add = Math.min(99 - cur, rem);
+    drv[pick.key] = cur + add;
+    gains.push(`${pick.label} +${add}`);
+  } else {
+    const idx1 = Math.floor(Math.random() * pool.length);
+    const p1 = pool.splice(idx1, 1)[0];
+    const p2 = pool[Math.floor(Math.random() * pool.length)];
+    const g1 = Math.ceil(rem / 2);
+    const g2 = rem - g1;
+    const c1 = drv[p1.key] ?? 78;
+    const c2 = drv[p2.key] ?? 78;
+    const a1 = Math.min(99 - c1, g1);
+    const a2 = Math.min(99 - c2, g2);
+    drv[p1.key] = c1 + a1;
+    drv[p2.key] = c2 + a2;
+    if (a1 > 0) gains.push(`${p1.label} +${a1}`);
+    if (a2 > 0) gains.push(`${p2.label} +${a2}`);
+  }
+
+  const afterOvr = getDriverOverall(drv);
+  const ovrDeltaStr = afterOvr > beforeOvr ? `（OVR ${beforeOvr} → ${afterOvr}）` : `（OVR ${afterOvr}）`;
+  saveGameState(state);
+
+  return {
+    ok: true,
+    success: true,
+    msg: `${beforeOvr >= 90 ? '✨ 突破瓶頸！' : '💪 '}${drv.zhName} 特訓成功：${gains.join('、')}${ovrDeltaStr}`,
+    capWarning: spend.capWarning
+  };
+}
+
 export function renderStaff(container, state, actions) {
   const playerDrivers = getPlayerDrivers(state);
 
@@ -45,22 +186,15 @@ export function renderStaff(container, state, actions) {
     });
   });
 
-  // Train driver button (includes all 6 hex stats!)
+  // Train driver button (scaling cost, diminishing gains, and 90+ breakthrough risk!)
   container.querySelectorAll('[data-train-drv]').forEach(b => {
     b.addEventListener('click', () => {
       const drv = state.drivers.find(d => d.id === b.dataset.trainDrv);
       if (!drv) return;
-      const cost = 1.6;
-      const spend = recordSpend(state, cost, `車手特訓營：${drv.zhName}`, true);
-      const attrs = ['pace', 'tyreMgmt', 'racecraft', 'wetSkill', 'consistency', 'starts'];
-      const picked1 = attrs[Math.floor(Math.random() * attrs.length)];
-      const picked2 = attrs[(attrs.indexOf(picked1) + 1 + Math.floor(Math.random() * 4)) % attrs.length];
-      drv[picked1] = Math.min(99, (drv[picked1] ?? 78) + 2);
-      drv[picked2] = Math.min(99, (drv[picked2] ?? 78) + 1);
-      saveGameState(state);
+      const res = executeDriverTraining(state, drv);
       sfx.playClick();
-      actions.toast(`💪 ${drv.zhName} 完成模擬器與體能特訓，六維能力提升！`, 'success');
-      if (spend.capWarning) actions.toast(spend.capWarning, 'danger');
+      actions.toast(res.msg, !res.ok ? 'warn' : res.success ? 'success' : 'warn');
+      if (res.capWarning) actions.toast(res.capWarning, 'danger');
       actions.rerender();
     });
   });
@@ -103,7 +237,10 @@ function renderDriversSection(state, playerDrivers) {
 
   return `
     <div class="card-title">🏆 現役先發雙車手（六維雷達能力）</div>
-    ${playerDrivers.map((d, idx) => `
+    ${playerDrivers.map((d, idx) => {
+      const tp = getDriverTrainingProfile(state, d);
+      const rateColor = tp.successRate >= 100 ? '#22e584' : tp.successRate >= 80 ? '#00e5ff' : tp.successRate >= 45 ? '#ffd43b' : '#ff4d6d';
+      return `
       <div class="card col" style="gap:8px;">
         <div class="row-between">
           <div class="row" style="gap:10px;">
@@ -114,7 +251,7 @@ function renderDriversSection(state, playerDrivers) {
               <div class="text-dim" style="margin-top:2px;">Car ${idx + 1}・${d.age} 歲・年薪 $${d.salary}M・本季 <strong style="color:#fff;">${d.seasonPoints}</strong> 分</div>
             </div>
           </div>
-          <span class="badge badge-gold mono" style="font-size:12px; padding:4px 8px;">OVR ${getDriverOverall(d)}</span>
+          <span class="badge badge-gold mono" style="font-size:12px; padding:4px 8px;">OVR ${tp.ovr}</span>
         </div>
 
         <!-- 六邊形能力雷達圖 -->
@@ -122,11 +259,26 @@ function renderDriversSection(state, playerDrivers) {
           ${renderDriverHexRadarSVG(d, { size: 205, color: idx === 0 ? '#00e5ff' : '#ffd43b' })}
         </div>
 
-        <button class="btn btn-sm btn-cyan btn-block" data-train-drv="${d.id}">
-          💪 安排車手特訓營 ($1.6M・隨機六維屬性 +3)
+        <!-- 動態訓練難度與瓶頸預覽條 -->
+        <div style="background:#0c111c; border:1px solid ${tp.tierColor}44; border-radius:9px; padding:6px 8px; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:10px; flex-wrap:wrap;">
+          <span style="font-weight:900; color:${tp.tierColor};">${tp.tierLabel}</span>
+          <div class="row" style="gap:6px;">
+            <span class="mono text-dim">升幅 <strong style="color:#fff;">${tp.isMaxed ? 'MAX' : tp.gainText}</strong></span>
+            <span class="mono" style="font-weight:900; color:${rateColor};">
+              ${tp.isMaxed ? '🏆 已滿級' : `成功率 ${tp.successRate}%${tp.simBonusPct > 0 && tp.successRate < 100 ? ` (模擬器+${tp.simBonusPct}%)` : ''}`}
+            </span>
+          </div>
+        </div>
+
+        <button class="btn btn-sm ${tp.isMaxed ? 'btn-ghost' : tp.ovr >= 90 ? 'btn-gold' : 'btn-cyan'} btn-block" data-train-drv="${d.id}" ${tp.isMaxed ? 'disabled' : ''}>
+          ${tp.isMaxed
+            ? '🏆 六維能力已達歷史巔峰 (MAX)'
+            : `💪 安排車手特訓營 ($${tp.cost}M・${tp.gainText}・成功率 ${tp.successRate}%)`
+          }
         </button>
       </div>
-    `).join('')}
+    `;
+    }).join('')}
 
     <div class="row-between" style="margin-top:4px;">
       <div class="card-title">💼 真實 F1 車手轉會市場</div>
