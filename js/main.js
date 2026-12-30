@@ -4,12 +4,12 @@ import {
   loadGameState, createNewCareer, clearGameState, startNextSeason
 } from './state.js';
 import { renderOnboarding } from './ui/onboarding.js';
-import { renderDashboard } from './ui/dashboard.js';
-import { renderGarage } from './ui/garage.js';
+import { renderDashboard } from './ui/dashboard.js?v=20261230';
+import { renderGarage } from './ui/garage.js?v=20261230';
 import { renderStaff } from './ui/staff.js';
 import { renderFinanceView } from './ui/financeView.js';
 import { renderCalendarView } from './ui/calendarView.js';
-import { mountRaceWeekend } from './ui/raceView.js';
+import { mountRaceWeekend } from './ui/raceView.js?v=20261230';
 import { sfx } from './art/audio.js';
 
 const appEl = document.getElementById('app');

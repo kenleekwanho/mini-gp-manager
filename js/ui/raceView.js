@@ -11,7 +11,7 @@ import {
   RaceSimulator, TYRE_SPECS, estimateTyreLaps, getTyrePaceEffect
 } from '../engine/raceSim.js';
 import { getActiveSponsor, settleRaceFinances } from '../engine/finance.js';
-import { tickDevelopmentAfterRace } from '../engine/development.js';
+import { tickDevelopmentAfterRace } from '../engine/development.js?v=20261230';
 import { evaluateCarSetupSynergy } from '../data/upgrades.js';
 import { getTeamPerformanceMetrics } from '../data/teams.js';
 import {
@@ -22,6 +22,7 @@ import { IncidentCutawayRenderer } from '../art/incidentCutaway.js';
 import { renderLivePitStopSVG } from '../art/pitStopSvg.js';
 import { getCircuitTheme } from '../data/circuitThemes.js';
 import { renderChibiDriverPortraitSVG } from '../art/chibiPortraitSvg.js';
+import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230';
 import { sfx } from '../art/audio.js';
 
 export function mountRaceWeekend(rootContainer, state, actions) {
@@ -154,7 +155,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
               </div>
               <div class="text-dim" style="font-size:10px; margin-top:3px;">
                 ${synergy.matchTier === 'mismatch'
-                  ? `⚠️ 目前賽車套件與本站特性相反，建議先按左上「←」回研發車庫免費切換已解鎖的對應取向組件！`
+                  ? `⚠️ 目前賽車套件與本站特性相反，可直接在下方「一鍵賽車設定導向」免費切換已解鎖部件！`
                   : synergy.trackProfile.hint}
               </div>
             </div>
@@ -215,12 +216,25 @@ export function mountRaceWeekend(rootContainer, state, actions) {
             <span class="badge badge-gold mono">+$${sponsor.goalBonus}M</span>
           </div>
 
+          <!-- 出征前一鍵賽車設定導向 -->
+          ${renderQuickSetupPanelHTML(state, circuit, 'briefing')}
+
           <button id="rw-to-quali" class="btn btn-primary btn-block" style="padding:14px; font-size:15px;">
             ⏱️ 開始一鍵快速排位賽 (Q1 → Q3)
           </button>
         </div>
       </div>
     `;
+
+    bindQuickSetupPanelEvents(rootContainer, state, circuit, {
+      contextKey: 'briefing',
+      onUpdated: () => renderBriefing(),
+      onToast: (msg, type) => actions.toast(msg, type),
+      onGoToGarage: () => {
+        actions.exitRaceWeekend();
+        actions.switchTab('garage');
+      }
+    });
 
     rootContainer.querySelector('#rw-back').addEventListener('click', () => {
       sfx.playClick();

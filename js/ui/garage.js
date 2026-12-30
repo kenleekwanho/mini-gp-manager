@@ -7,7 +7,7 @@ import {
 import {
   ensureUpgradesState, getMaxConcurrentProjects, getUpgradeOptionPreview,
   startUpgradeProject, equipUnlockedUpgrade, getFacilityUpgradeCost, upgradeFacility
-} from '../engine/development.js';
+} from '../engine/development.js?v=20261230';
 import { FACILITIES_DATA } from '../data/sponsors.js';
 import { LIVERY_PATTERNS, COLOR_SWATCHES, getTeamPerformanceMetrics } from '../data/teams.js';
 import {

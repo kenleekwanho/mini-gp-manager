@@ -9,6 +9,7 @@ import { getActiveSponsor } from '../engine/finance.js';
 import { renderChibiCarGarageSVG, renderCircuitMiniSVG, renderCarHexRadarSVG } from '../art/chibiCarSvg.js';
 import { renderChibiDriverPortraitSVG } from '../art/chibiPortraitSvg.js';
 import { getDriverOverall } from '../data/drivers.js';
+import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230';
 import { sfx } from '../art/audio.js';
 
 export function renderDashboard(container, state, actions) {
@@ -38,14 +39,16 @@ export function renderDashboard(container, state, actions) {
             <div>${renderCircuitMiniSVG(nextRound, state.playerTeam.colors.accent, 92, 66)}</div>
           </div>
 
-          <div class="row" style="flex-wrap:wrap; gap:5px; margin:8px 0 10px;">
+          <div class="row" style="flex-wrap:wrap; gap:5px; margin:8px 0 9px;">
             ${(nextRound.hazardTags || []).map(t => `<span class="badge badge-gold">${t}</span>`).join('')}
             <span class="badge">🌧️ 雨 ${Math.round(nextRound.rainChance * 100)}%</span>
             <span class="badge">🚨 SC ${Math.round(nextRound.scProb * 100)}%</span>
             <span class="badge">🔧 進站 ~${nextRound.pitLossSec}s</span>
           </div>
 
-          <button id="dash-start-race" class="btn btn-primary btn-block" style="font-size:14px; padding:12px;">
+          ${renderQuickSetupPanelHTML(state, nextRound, 'dashboard')}
+
+          <button id="dash-start-race" class="btn btn-primary btn-block" style="font-size:14px; padding:12px; margin-top:9px;">
             🏁 出征本站大獎賽週末
           </button>
         </div>
@@ -149,6 +152,15 @@ export function renderDashboard(container, state, actions) {
       </div>
     </div>
   `;
+
+  if (nextRound) {
+    bindQuickSetupPanelEvents(container, state, nextRound, {
+      contextKey: 'dashboard',
+      onUpdated: () => renderDashboard(container, state, actions),
+      onToast: (msg, type) => actions.toast(msg, type),
+      onGoToGarage: () => actions.switchTab('garage')
+    });
+  }
 
   const startBtn = container.querySelector('#dash-start-race');
   if (startBtn) {

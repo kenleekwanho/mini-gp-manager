@@ -4,8 +4,10 @@ import { getEngineerByRole, saveGameState } from '../state.js';
 import { FACILITIES_DATA } from '../data/sponsors.js';
 import {
   UPGRADE_COMPONENTS, createEmptyUpgradesState,
-  findUpgradeOption, getComponentHighestStage
+  findUpgradeOption, getComponentHighestStage,
+  evaluateCarSetupSynergy
 } from '../data/upgrades.js';
+import { getTeamPerformanceMetrics } from '../data/teams.js';
 import { recordSpend } from './finance.js';
 
 export function ensureUpgradesState(state) {
@@ -211,4 +213,208 @@ export function upgradeFacility(state, facId) {
   state.facilities[facId] = lvl + 1;
   saveGameState(state);
   return { ok: true, msg: `${f.name} 已升至 Lv.${lvl + 1}！`, capWarning: spendRes.capWarning };
+}
+
+// ==================== 一鍵賽車設定導向（僅針對已解鎖部件快速切換） ====================
+export const SETUP_PRESETS = [
+  { id: 'auto', icon: '✨', shortName: '本站最佳', name: '本站最佳導向' },
+  { id: 'topSpeed', icon: '⚡', shortName: '極速', name: '極速低阻導向' },
+  { id: 'downforce', icon: '🌪️', shortName: '下壓', name: '極致高下壓導向' },
+  { id: 'tyreCare', icon: '🛞', shortName: '保胎', name: '耐久保胎導向' },
+  { id: 'accel', icon: '🚀', shortName: '加速', name: '敏捷加速導向' }
+];
+
+export function getUnlockedUpgradeStats(state) {
+  const upgrades = ensureUpgradesState(state);
+  let totalUnlocked = 0;
+  let unlockedComps = 0;
+  let swappableComps = 0;
+  for (const comp of UPGRADE_COMPONENTS) {
+    const cnt = upgrades[comp.id]?.unlocked?.length || 0;
+    totalUnlocked += cnt;
+    if (cnt >= 1) unlockedComps++;
+    if (cnt >= 2) swappableComps++;
+  }
+  return { totalUnlocked, unlockedComps, swappableComps };
+}
+
+function scoreOptionForDirection(found, direction, circuit = null) {
+  const b = found.opt.bonuses || {};
+  const totalBonus = Object.values(b).reduce((s, v) => s + (v || 0), 0);
+  const stageTie = found.stage * 1.45 + totalBonus * 0.12;
+
+  if (direction === 'topSpeed') {
+    return (b.topSpeed || 0) * 2.5 + (b.aeroEff || 0) * 1.85 + (b.accel || 0) * 0.55 + stageTie;
+  }
+  if (direction === 'downforce') {
+    return (b.downforce || 0) * 2.5 + (b.cornering || 0) * 1.85 + (b.tyreCare || 0) * 0.45 + stageTie;
+  }
+  if (direction === 'tyreCare') {
+    return (b.tyreCare || 0) * 2.9 + (b.cornering || 0) * 1.1 + (b.aeroEff || 0) * 0.55 + stageTie;
+  }
+  if (direction === 'accel') {
+    return (b.accel || 0) * 2.5 + (b.cornering || 0) * 1.55 + (b.topSpeed || 0) * 0.55 + stageTie;
+  }
+  // Circuit-weighted direct optimization fallback
+  const w = circuit?.weights || { engine: 0.34, aero: 0.34, chassis: 0.32 };
+  const wear = circuit?.tyreWear || 1.0;
+  return (
+    ((b.topSpeed || 0) * 0.55 + (b.accel || 0) * 0.45) * w.engine * 6 +
+    ((b.downforce || 0) * 0.65 + (b.aeroEff || 0) * 0.35) * w.aero * 6 +
+    ((b.cornering || 0) * 0.72 + (b.accel || 0) * 0.28) * w.chassis * 6 +
+    (b.tyreCare || 0) * wear * 1.2 +
+    stageTie
+  );
+}
+
+function buildDirectionalLoadout(upgrades, direction, circuit = null) {
+  const loadout = {};
+  for (const comp of UPGRADE_COMPONENTS) {
+    const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
+    const unlocked = rec.unlocked || [];
+    if (unlocked.length === 0) {
+      loadout[comp.id] = null;
+      continue;
+    }
+    let bestOptId = unlocked[0];
+    let bestScore = -Infinity;
+    for (const optId of unlocked) {
+      const found = findUpgradeOption(comp.id, optId);
+      if (!found) continue;
+      const sc = scoreOptionForDirection(found, direction, circuit);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestOptId = optId;
+      }
+    }
+    loadout[comp.id] = bestOptId;
+  }
+  return loadout;
+}
+
+function evaluateLoadoutForCircuit(state, loadout, circuit) {
+  const upgrades = ensureUpgradesState(state);
+  const simUpgrades = {};
+  let changedCount = 0;
+
+  for (const comp of UPGRADE_COMPONENTS) {
+    const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
+    const nextEq = loadout[comp.id] !== undefined ? loadout[comp.id] : rec.equipped;
+    if (nextEq !== rec.equipped) changedCount++;
+    simUpgrades[comp.id] = { unlocked: [...(rec.unlocked || [])], equipped: nextEq };
+  }
+
+  const simTeam = { ...state.playerTeam, upgrades: simUpgrades };
+  const metrics = getTeamPerformanceMetrics(simTeam);
+  const synergy = evaluateCarSetupSynergy(simTeam, circuit, metrics);
+
+  const w = circuit?.weights || { engine: 0.34, aero: 0.34, chassis: 0.32 };
+  const wear = circuit?.tyreWear || 1.0;
+  const powerScore = metrics.topSpeed * 0.55 + metrics.accel * 0.45;
+  const aeroScore = metrics.downforce * 0.65 + metrics.aeroEff * 0.35;
+  const chassisScore = metrics.cornering * 0.72 + metrics.accel * 0.28;
+  const carPerf = powerScore * w.engine + aeroScore * w.aero + chassisScore * w.chassis;
+
+  // Lower score = faster projected race lap time on this exact circuit
+  const basePerfDelta = (90 - carPerf) * 0.165 * 0.62;
+  const tyreAdvantage = -(metrics.tyreCare - 70) * 0.006 * wear - (1 - synergy.tyreWearMult) * 1.15 * wear;
+  const projectedPaceScore = basePerfDelta + synergy.lapDeltaSec + tyreAdvantage;
+
+  return {
+    loadout,
+    changedCount,
+    isAlreadyExact: changedCount === 0,
+    synergy,
+    metrics,
+    projectedPaceScore
+  };
+}
+
+export function previewQuickSetupPreset(state, presetId, circuit) {
+  const upgrades = ensureUpgradesState(state);
+
+  if (presetId !== 'auto') {
+    const loadout = buildDirectionalLoadout(upgrades, presetId, circuit);
+    return evaluateLoadoutForCircuit(state, loadout, circuit);
+  }
+
+  // 'auto': evaluate current + all 4 direction builds + circuit-weighted build, pick strictly fastest!
+  const currentLoadout = {};
+  for (const comp of UPGRADE_COMPONENTS) {
+    currentLoadout[comp.id] = upgrades[comp.id]?.equipped || null;
+  }
+  const currentEval = evaluateLoadoutForCircuit(state, currentLoadout, circuit);
+
+  const candidateDirs = ['topSpeed', 'downforce', 'tyreCare', 'accel', 'circuitWeighted'];
+  let bestEval = currentEval;
+
+  for (const dir of candidateDirs) {
+    const candLoadout = buildDirectionalLoadout(upgrades, dir, circuit);
+    const candEval = evaluateLoadoutForCircuit(state, candLoadout, circuit);
+    // Require meaningful improvement (>0.015s/lap) over current to avoid lateral churn
+    const threshold = bestEval === currentEval ? 0.015 : 0.001;
+    if (candEval.projectedPaceScore < bestEval.projectedPaceScore - threshold) {
+      bestEval = candEval;
+    }
+  }
+  return bestEval;
+}
+
+export function applyQuickSetupPreset(state, presetId, circuit) {
+  const stats = getUnlockedUpgradeStats(state);
+  if (stats.totalUnlocked === 0) {
+    return { ok: false, changedCount: 0, msg: '尚未研發任何升級部件，請先前往車庫研發！' };
+  }
+
+  const preset = SETUP_PRESETS.find(p => p.id === presetId) || SETUP_PRESETS[0];
+  const preview = previewQuickSetupPreset(state, presetId, circuit);
+  const upgrades = ensureUpgradesState(state);
+  const changedParts = [];
+
+  for (const comp of UPGRADE_COMPONENTS) {
+    const rec = upgrades[comp.id];
+    const targetOptId = preview.loadout[comp.id];
+    if (!rec || !targetOptId || !rec.unlocked.includes(targetOptId)) continue;
+    if (rec.equipped !== targetOptId) {
+      rec.equipped = targetOptId;
+      const found = findUpgradeOption(comp.id, targetOptId);
+      if (found) {
+        if (found.comp.visualSlot && found.opt.visualId) {
+          state.playerTeam.bodyParts[found.comp.visualSlot] = found.opt.visualId;
+        }
+        changedParts.push(`${comp.name}→${found.opt.name}`);
+      }
+    }
+  }
+
+  if (changedParts.length > 0) {
+    saveGameState(state);
+  }
+
+  const deltaTxt = preview.synergy.lapDeltaSec === 0
+    ? '±0.00s/圈'
+    : `${preview.synergy.lapDeltaSec > 0 ? '+' : ''}${preview.synergy.lapDeltaSec.toFixed(2)}s/圈`;
+
+  if (changedParts.length === 0) {
+    const hint = stats.swappableComps === 0
+      ? '（研發其他取向分支後即可多方向切換）'
+      : '';
+    return {
+      ok: true,
+      changedCount: 0,
+      changedParts,
+      preset,
+      synergy: preview.synergy,
+      msg: `✅ 目前已處於【${preset.name}】最佳配置（${deltaTxt}）${hint}`
+    };
+  }
+
+  return {
+    ok: true,
+    changedCount: changedParts.length,
+    changedParts,
+    preset,
+    synergy: preview.synergy,
+    msg: `${preset.icon} 已套用【${preset.name}】：切換 ${changedParts.length} 個已升級部件（${preview.synergy.matchLabel} ${deltaTxt}）`
+  };
 }
