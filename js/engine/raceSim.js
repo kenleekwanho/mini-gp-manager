@@ -1,9 +1,82 @@
 // 核心即時比賽策略引擎：動態天氣、五種配方胎、胎崖、VSC/黃旗/安全車、ERS、車隊讓車、Undercut/Overcut 與進站幽靈落點預測
 
-import { getTeamById, getPlayerPitStopTime, F1_POINTS } from '../state.js';
+import { getTeamById, getPlayerPitStopTime, getEngineerByRole, F1_POINTS } from '../state.js';
 import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import { evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
 import { WEATHER_STATES } from './qualifying.js';
+
+export const PIT_STRATEGY_PLANS = [
+  { id: 'one_stop', short: '1停', icon: '1️⃣', name: '一停穩健', desc: '延長首段里程減少進站，穩健保胎並伺機 Overcut' },
+  { id: 'two_stop', short: '2停', icon: '2️⃣', name: '二停進攻', desc: '較短節段配偏軟胎全速推進，壓縮單圈時間' },
+  { id: 'undercut', short: 'UC', icon: '⚡', name: '搶先Undercut', desc: '遇前車胎衰或亂流主動提早進站，靠新胎反超' },
+  { id: 'sc_wait', short: 'SC', icon: '🧠', name: '賭安全車應變', desc: '保胎延長首段，伺機吃下 SC／VSC 折扣進站窗口' }
+];
+
+export function getStrategyChiefProfile(state) {
+  const eng = getEngineerByRole(state, 'strategy');
+  const rating = eng?.rating || 69;
+  const stars = eng?.stars || 2;
+  const iq = Math.max(0, Math.min(1, (rating - 60) / 38));
+  const tierLabel = rating >= 94 ? '👑 傳奇神算'
+    : rating >= 86 ? '💎 專家指揮'
+      : rating >= 76 ? '✅ 穩健執行'
+        : '⚠️ 基礎執行';
+  const tierColor = rating >= 94 ? '#ffd43b'
+    : rating >= 86 ? '#00e5ff'
+      : rating >= 76 ? '#22e584'
+        : '#f59e0b';
+  const reactCooldownSec = Math.round(52 - iq * 44); // ~42s (2★) -> ~28s (3★) -> ~16s (4★) -> ~8s (5★)
+  const scReactChance = +(0.42 + iq * 0.58).toFixed(2); // ~0.55 (2★) -> ~0.71 (3★) -> ~0.88 (4★) -> ~0.99 (5★)
+  const weatherPreempt = rating >= 86;
+  const trafficAware = rating >= 85;
+  const doubleStackSmart = rating >= 78;
+  const blunderRate = Math.max(0, +((0.26 - iq * 0.28)).toFixed(2)); // ~0.19 (2★) -> ~0.12 (3★) -> 0.0 (4-5★)
+
+  return {
+    eng,
+    name: eng?.name || '策略主管',
+    rating,
+    stars,
+    iq,
+    tierLabel,
+    tierColor,
+    reactCooldownSec,
+    scReactChance,
+    weatherPreempt,
+    trafficAware,
+    doubleStackSmart,
+    blunderRate
+  };
+}
+
+export function estimateStrategyStintPlan(startTyre, planId, circuit, tyreCare = 75, driverTyreMgmt = 80, willRain = false) {
+  const laps = circuit?.laps || 28;
+  const estStart = estimateTyreLaps(startTyre, circuit, tyreCare, driverTyreMgmt);
+  if (!TYRE_SPECS[startTyre]?.dry) {
+    return `🌧️ 雨胎起跑 → 依賽道乾濕度自動換胎（${planId === 'two_stop' ? '積極進攻' : '靈活應變'}）`;
+  }
+  if (planId === 'one_stop') {
+    const pit1 = Math.max(6, Math.min(laps - 6, Math.round(Math.min(estStart * 1.05, laps * 0.48))));
+    const next = startTyre === 'H' ? 'M' : 'H';
+    return `L1 ${startTyre} → L${pit1} 換 ${next}（預計 1 停完賽${willRain ? '・遇雨轉雨胎' : ''}）`;
+  }
+  if (planId === 'two_stop') {
+    const pit1 = Math.max(5, Math.min(laps - 10, Math.round(Math.min(estStart * 0.85, laps * 0.32))));
+    const pit2 = Math.max(pit1 + 5, Math.min(laps - 5, Math.round(laps * 0.66)));
+    const next1 = startTyre === 'S' ? 'M' : 'S';
+    const next2 = next1 === 'S' ? 'M' : 'S';
+    return `L1 ${startTyre} → L${pit1} ${next1} → L${pit2} ${next2}（2 停強攻）`;
+  }
+  if (planId === 'undercut') {
+    const pit1 = Math.max(4, Math.min(laps - 10, Math.round(Math.min(estStart * 0.78, laps * 0.30))));
+    const next = startTyre === 'S' ? 'M' : 'S';
+    return `L1 ${startTyre} → L${pit1} 前後伺機搶換 ${next} 發動 Undercut`;
+  }
+  // sc_wait
+  const pit1 = Math.max(7, Math.min(laps - 5, Math.round(Math.min(estStart * 1.12, laps * 0.56))));
+  const next = startTyre === 'H' ? 'M' : 'H';
+  return `L1 ${startTyre} 保胎延至 ~L${pit1}，優先吃 SC／VSC 折扣進站換 ${next}`;
+}
 
 export const TYRE_SPECS = {
   S: { code: 'S', name: '軟胎 (紅)', color: '#ff2e43', gripDelta: -1.45, freshBonus: -0.95, degMult: 1.18, wearPerLap: 7.8, dry: true, idealMinWet: 0, idealMaxWet: 18 },
@@ -170,13 +243,15 @@ export class TrackGeometry {
 }
 
 export class RaceSimulator {
-  constructor(state, circuit, qualiResult, weekendWeather, playerStartTyres, callbacks = {}) {
+  constructor(state, circuit, qualiResult, weekendWeather, playerStartTyres, callbacks = {}, playerPlanConfig = null) {
     this.state = state;
     this.circuit = circuit;
     this.qualiResult = qualiResult;
     this.weekendWeather = weekendWeather;
     this.callbacks = callbacks; // { onRadio, onFlagChange, onFinish, onPitComplete }
     this.geometry = new TrackGeometry(circuit.points);
+    this.strategyChief = getStrategyChiefProfile(state);
+    this.playerPlanConfig = playerPlanConfig || { strategies: ['one_stop', 'two_stop'], autoStart: [false, false] };
 
     this.totalLaps = circuit.laps;
     this.raceTime = 0; // simulated race seconds
@@ -265,8 +340,9 @@ export class RaceSimulator {
         ersMode: 'balanced', // harvest | balanced | overtake
         drsActive: false,
 
-        // Pit state
-        autoMode: false, // Player AI Race Engineer Assist toggle!
+        // Pit state & Pre-race Strategy Plan for AI Strategy Chief
+        autoMode: isPlayer ? Boolean(this.playerPlanConfig?.autoStart?.[playerSlot]) : false,
+        strategyPlan: isPlayer ? (this.playerPlanConfig?.strategies?.[playerSlot] || (startTyre === 'S' ? 'two_stop' : 'one_stop')) : 'standard',
         pitQueued: false,
         pitNextTyre: null,
         inPit: false,
@@ -430,14 +506,34 @@ export class RaceSimulator {
     if (!car || !car.isPlayer || car.dnf) return false;
     car.autoMode = !car.autoMode;
     car.aiReactCooldown = 0;
+    const planMeta = PIT_STRATEGY_PLANS.find(p => p.id === car.strategyPlan) || PIT_STRATEGY_PLANS[0];
+    const chief = this.strategyChief;
     this.setBubble(car, car.autoMode ? '🤖' : '🎮', 4.5);
     this.pushRadio(
       car.autoMode
-        ? `🤖 ${car.code} 已開啟 AI 自動策略協助（節奏／ERS／進站自動控管）`
+        ? `🤖 ${car.code} 交由策略主管 ${chief.name}(${chief.stars}★) 自動指揮｜執行【${planMeta.name}】策略`
         : `🎮 ${car.code} 已切回領隊手動指揮模式！`,
       'info'
     );
     return car.autoMode;
+  }
+
+  setStrategyPlan(carId, planId) {
+    const car = this.cars.find(c => c.id === carId);
+    const planMeta = PIT_STRATEGY_PLANS.find(p => p.id === planId);
+    if (!car || !car.isPlayer || !planMeta) return null;
+    car.strategyPlan = planId;
+    car.aiReactCooldown = Math.min(car.aiReactCooldown, 4);
+    this.pushRadio(`📋 ${car.code} 換胎策略指示更新為【${planMeta.icon}${planMeta.name}】${car.autoMode ? '（自動主管立即依新方針執行）' : '（開啟🤖自動後生效）'}`, 'info');
+    return planMeta;
+  }
+
+  cycleStrategyPlan(carId) {
+    const car = this.cars.find(c => c.id === carId);
+    if (!car || !car.isPlayer) return null;
+    const idx = PIT_STRATEGY_PLANS.findIndex(p => p.id === car.strategyPlan);
+    const next = PIT_STRATEGY_PLANS[(idx + 1) % PIT_STRATEGY_PLANS.length];
+    return this.setStrategyPlan(carId, next.id);
   }
 
   setAutoMode(carId, enabled) {
@@ -1110,31 +1206,54 @@ export class RaceSimulator {
     return candidates[0];
   }
 
-  // Smart AI Race Engineer Assist for Player's Car 1 / Car 2 when autoMode is ON
+  // Strategy Chief AI Engine for Player's Car 1 / Car 2 when autoMode is ON!
+  // Decision speed, SC/VSC capitalization, weather anticipation, traffic-aware Undercut/Overcut & compound accuracy
+  // all scale directly with the hired Strategy & Pit Crew Chief's rating (69..97) and the player's pit plan (1-stop / 2-stop / UC / SC)!
   runPlayerAutoStrategy(car, dtRaceSec) {
+    const chief = this.strategyChief || getStrategyChiefProfile(this.state);
+    const plan = car.strategyPlan || 'one_stop';
+    const planMeta = PIT_STRATEGY_PLANS.find(p => p.id === plan) || PIT_STRATEGY_PLANS[0];
     const spec = TYRE_SPECS[car.tyre];
     const lapsLeft = this.totalLaps - car.lap;
+    const idx = this.cars.findIndex(c => c.id === car.id);
+    const carAhead = idx > 0 ? this.cars[idx - 1] : null;
 
-    // 1. Pace & ERS continuous micro-management
+    // 1. Pace & ERS continuous micro-management (smarter & more plan-faithful with higher Strategy Chief IQ!)
     if (this.flag === 'SC' || this.flag === 'VSC') {
+      car.paceMode = chief.iq >= 0.35 ? 'conserve' : 'standard';
+      car.ersMode = chief.iq >= 0.35 ? 'harvest' : 'balanced';
+    } else if (car.tyreLife < (plan === 'one_stop' || plan === 'sc_wait' ? 40 : 32)) {
       car.paceMode = 'conserve';
-      car.ersMode = 'harvest';
-    } else if (car.tyreLife < 34) {
+      car.ersMode = car.ers < 42 ? 'harvest' : 'balanced';
+    } else if (chief.iq >= 0.45 && car.pitCount > 0 && car.outLapWarmupSec > 0 && car.tyreLife > 78 && (plan === 'undercut' || plan === 'two_stop' || chief.iq >= 0.72)) {
+      // High-IQ Chief commands full Out-Lap Push + ERS Overtake burst for Undercut!
+      car.paceMode = 'push';
+      car.ersMode = car.ers > 18 ? 'overtake' : 'balanced';
+    } else if (chief.iq >= 0.65 && car.rivalsWhoPittedAhead?.length > 0 && car.tyreLife > 42 && (plan === 'one_stop' || plan === 'sc_wait')) {
+      // High-IQ Chief recognizes clean-air OVERCUT window when rival ahead pitted early!
+      car.paceMode = 'push';
+      car.ersMode = car.ers > 24 ? 'overtake' : 'balanced';
+    } else if (car.gapAhead > 0 && car.gapAhead < 1.15 && car.tyreLife > 44) {
+      if (chief.iq >= 0.72 && !car.canPassAhead && !car.drsActive) {
+        // 4-5★ Chief avoids shredding tyres when stuck in unpassable dirty air
+        car.paceMode = 'standard';
+        car.ersMode = car.ers < 65 ? 'harvest' : 'balanced';
+      } else {
+        car.paceMode = 'push';
+        car.ersMode = car.ers > (chief.iq >= 0.5 ? 24 : 38) ? 'overtake' : 'balanced';
+      }
+    } else if ((plan === 'one_stop' || plan === 'sc_wait') && car.pitCount === 0 && car.tyreLife < 62 && chief.iq >= 0.45) {
       car.paceMode = 'conserve';
       car.ersMode = car.ers < 40 ? 'harvest' : 'balanced';
-    } else if (car.lap - car.lastPitLap <= 2 && car.pitCount > 0 && car.tyreLife > 75) {
-      // Fresh out-lap push for Undercut!
+    } else if (plan === 'two_stop' && car.tyreLife > 56 && chief.iq >= 0.40) {
       car.paceMode = 'push';
-      car.ersMode = car.ers > 22 ? 'overtake' : 'balanced';
-    } else if (car.gapAhead > 0 && car.gapAhead < 1.15 && car.tyreLife > 44) {
-      car.paceMode = 'push';
-      car.ersMode = car.ers > 28 ? 'overtake' : 'balanced';
+      car.ersMode = car.ers < 30 ? 'harvest' : 'balanced';
     } else {
       car.paceMode = 'standard';
-      car.ersMode = car.ers < 30 ? 'harvest' : 'balanced';
+      car.ersMode = car.ers < 32 ? 'harvest' : 'balanced';
     }
 
-    // 2. Pit stop decisions (throttled via aiReactCooldown)
+    // 2. Pit stop decisions (reaction speed directly governed by Strategy Chief's rating!)
     if (car.pitQueued || car.inPit || lapsLeft <= 1) return;
     car.aiReactCooldown = Math.max(0, car.aiReactCooldown - dtRaceSec);
     if (car.aiReactCooldown > 0) return;
@@ -1145,65 +1264,167 @@ export class RaceSimulator {
     const queueAutoPit = (compound, reason) => {
       car.pitQueued = true;
       car.pitNextTyre = compound;
-      car.aiReactCooldown = 36;
+      car.aiReactCooldown = Math.max(12, chief.reactCooldownSec + 14);
       this.setBubble(car, '🤖', 5.5);
-      this.pushRadio(`🤖 AI策略（${car.code}）：${reason}，本圈進站換裝 ${TYRE_SPECS[compound].name}！`, 'info');
+      this.pushRadio(
+        `🤖 ${chief.name}(${chief.stars}★)｜${car.code}【${planMeta.short}】：${reason}，本圈進站換 ${TYRE_SPECS[compound].name}！`,
+        'info'
+      );
     };
 
-    // Urgent weather transitions (do not delay even if teammate is pitting)
-    if (this.wetness >= 62 && car.tyre !== 'W') {
-      queueAutoPit('W', '暴雨積水');
+    // 2A. Weather transitions (4-5★ reacts precisely at crossover; 2★ reacts slower / later!)
+    const wetHeavyTh = chief.weatherPreempt ? 58 : (chief.iq >= 0.45 ? 62 : 69);
+    const wetInterTh = chief.weatherPreempt ? 21 : (chief.iq >= 0.45 ? 25 : 33);
+    const dryCrossTh = chief.weatherPreempt ? 16 : (chief.iq >= 0.45 ? 13 : 8);
+
+    if (this.wetness >= wetHeavyTh && car.tyre !== 'W') {
+      if (chief.iq < 0.35 && Math.random() < 0.35) {
+        // 2★ Chief occasionally hesitates 1 lap in sudden heavy rain
+        car.aiReactCooldown = 26;
+        this.pushRadio(`🤖 ${chief.name}(${chief.stars}★)｜${car.code}：雨勢加劇，先觀察半圈再決定是否換全雨胎…`, 'alert');
+        return;
+      }
+      queueAutoPit('W', '暴雨積水搶換全雨胎');
       return;
     }
-    if (this.wetness >= 24 && this.wetness < 62 && car.tyre !== 'I') {
-      queueAutoPit('I', '賽道濕滑');
+    if (this.wetness >= wetInterTh && this.wetness < wetHeavyTh && car.tyre !== 'I') {
+      if (chief.iq < 0.35 && Math.random() < 0.30) {
+        car.aiReactCooldown = 24;
+        return;
+      }
+      queueAutoPit('I', chief.weatherPreempt ? '精準抓準濕地交叉點' : '賽道濕滑換半雨胎');
       return;
     }
-    if (this.wetness < 14 && !spec.dry) {
-      const nextDry = this.pickSmartDryCompound(car, lapsLeft);
-      queueAutoPit(nextDry, '賽道變乾');
+    if (this.wetness < dryCrossTh && !spec.dry) {
+      const nextDry = this.pickPlanDryCompound(car, lapsLeft, plan, chief);
+      queueAutoPit(nextDry, chief.weatherPreempt ? '賽道轉乾搶先換光頭胎' : '賽道變乾換回乾胎');
       return;
     }
 
-    // Urgent front wing repair (damaged wings lose 1.85s/lap!)
+    // 2B. Front wing damage repair (damaged wings lose 1.85s/lap!)
     if (car.wingDamaged && lapsLeft >= 2) {
-      const nextTyre = this.wetness >= 62 ? 'W' : this.wetness >= 24 ? 'I' : this.pickSmartDryCompound(car, lapsLeft);
+      const nextTyre = this.wetness >= wetHeavyTh ? 'W' : this.wetness >= wetInterTh ? 'I' : this.pickPlanDryCompound(car, lapsLeft, plan, chief);
       queueAutoPit(nextTyre, '進站搶修受損前鼻翼');
       return;
     }
 
-    // Avoid unnecessary Double-Stack for non-urgent stops
-    if (teammatePitting) return;
-
-    // Opportunistic SC / VSC cheap pit stop window!
-    if ((this.flag === 'SC' || this.flag === 'VSC') && car.tyreLife < 68 && lapsLeft >= 3 && (car.lap - car.lastPitLap) >= 4) {
-      const nextDry = this.pickSmartDryCompound(car, lapsLeft);
-      queueAutoPit(nextDry, this.flag === 'SC' ? '把握安全車免費進站窗口' : '把握 VSC 折扣進站');
+    // 2C. Smart Double-Stack avoidance (3★+ avoids double-stacking non-urgent stops; 2★ might blunder into double-stack!)
+    if (teammatePitting && (chief.doubleStackSmart || Math.random() < 0.45)) {
+      car.aiReactCooldown = 8;
       return;
     }
 
-    // Tyre wear threshold or mandatory 2-dry-compound rule before race end
-    const mustFulfillTwoDry = !this.wetRaceOccurred && !car.usedWetTyre && car.usedDryCompounds.length < 2 && lapsLeft <= 4;
-    if (car.tyreLife < 30 || mustFulfillTwoDry) {
-      const nextDry = this.pickSmartDryCompound(car, lapsLeft);
-      queueAutoPit(nextDry, mustFulfillTwoDry ? '執行乾地雙配方規則' : '輪胎逼近胎崖');
+    // 2D. Pre-emptive Rain Hold (4-5★ Chief won't waste a dry pit stop 1 lap before forecast rain arrives!)
+    if (chief.weatherPreempt && spec.dry) {
+      const nextPhaseIdx = Math.min(3, this.currentPhaseIdx + 1);
+      const nextPhaseW = this.weekendWeather?.phases?.[nextPhaseIdx];
+      const nextPhaseLap = this.weekendWeather?.phaseLaps?.[nextPhaseIdx] || 999;
+      if ((nextPhaseW === 'LIGHT_RAIN' || nextPhaseW === 'HEAVY_RAIN') && nextPhaseLap > car.lap && (nextPhaseLap - car.lap) <= 2 && car.tyreLife > 24) {
+        car.aiReactCooldown = 14;
+        return;
+      }
     }
+
+    // 2E. Opportunistic SC / VSC Cheap Pit Window! (Strongly scaled by Chief's rating + sc_wait plan!)
+    const scLifeThreshold = plan === 'sc_wait' ? 80 : (chief.iq >= 0.72 ? 74 : chief.iq >= 0.45 ? 66 : 54);
+    if ((this.flag === 'SC' || this.flag === 'VSC') && car.tyreLife < scLifeThreshold && lapsLeft >= 3 && (car.lap - car.lastPitLap) >= 3) {
+      const scProb = Math.min(1, chief.scReactChance + (plan === 'sc_wait' ? 0.22 : 0));
+      if (Math.random() < scProb) {
+        const nextDry = this.pickPlanDryCompound(car, lapsLeft, plan, chief);
+        queueAutoPit(nextDry, this.flag === 'SC' ? '神速把握安全車半價進站' : '把握 VSC 折扣窗口');
+        return;
+      }
+      // Missed the window on this check -> wait before re-evaluating
+      car.aiReactCooldown = Math.max(12, Math.round(chief.reactCooldownSec * 0.6));
+      return;
+    }
+
+    // 2F. Mandatory 2-dry-compound FIA rule safeguard (4-5★ never forgets; 2★ cuts it closer!)
+    const mustFulfillTwoDry = !this.wetRaceOccurred && !car.usedWetTyre && car.usedDryCompounds.length < 2 && lapsLeft <= (chief.iq >= 0.5 ? 4 : 3);
+    if (mustFulfillTwoDry) {
+      const nextDry = this.pickPlanDryCompound(car, lapsLeft, plan, chief);
+      queueAutoPit(nextDry, '執行乾地雙配方規則');
+      return;
+    }
+
+    // 2G. Traffic-Aware Surgical UNDERCUT (4-5★ or explicit 'undercut' plan!)
+    const wantsUndercut = plan === 'undercut' || (plan === 'two_stop' && chief.iq >= 0.68) || (chief.iq >= 0.85 && car.pitCount === 0);
+    if (wantsUndercut && spec.dry && lapsLeft >= 5 && (car.lap - car.lastPitLap) >= 5 && car.tyreLife < 68 && carAhead && !carAhead.inPit && !carAhead.dnf) {
+      const rivalThreat = car.gapAhead > 0 && car.gapAhead < 2.4 && (carAhead.tyreLife < 54 || (!car.canPassAhead && car.gapAhead < 1.15));
+      if (rivalThreat) {
+        const pred = chief.trafficAware ? this.predictPitRejoin(car.id) : null;
+        if (!pred || !pred.inTraffic) {
+          const nextDry = this.pickPlanDryCompound(car, lapsLeft, 'undercut', chief);
+          queueAutoPit(nextDry, pred ? `前車 ${carAhead.code} 胎耗衰退且出站無車陣，發動 UNDERCUT` : `緊咬 ${carAhead.code} 提早進站發動 UNDERCUT`);
+          return;
+        } else if (chief.trafficAware) {
+          // 4-5★ Chief avoids pitting straight into midfield traffic!
+          car.aiReactCooldown = 14;
+          return;
+        }
+      }
+    }
+
+    // 2H. Plan-Specific Stint Thresholds (1-stop stretches long; 2-stop pits earlier for fresh pace; 2★ risks dipping into cliff!)
+    const targetStops = (plan === 'two_stop' || plan === 'undercut') ? 2 : 1;
+    let wearTrigger;
+    if (plan === 'one_stop') {
+      // Stretch to finish on 1 stop if possible
+      const estRemain = estimateTyreLaps('H', this.circuit, car.team.stats.tyreCare, car.driver.tyreMgmt);
+      const inOneStopWindow = car.pitCount === 0 && lapsLeft <= estRemain + 2;
+      wearTrigger = inOneStopWindow ? (chief.iq >= 0.65 ? 36 : 30) : (chief.iq >= 0.65 ? 29 : 23);
+    } else if (plan === 'sc_wait') {
+      // Hold out as long as safely possible waiting for SC/VSC!
+      wearTrigger = chief.iq >= 0.65 ? 28 : 21;
+    } else if (plan === 'two_stop') {
+      wearTrigger = car.pitCount < targetStops ? (chief.iq >= 0.6 ? 44 : 38) : 30;
+    } else {
+      // undercut
+      wearTrigger = car.pitCount < targetStops ? (chief.iq >= 0.6 ? 46 : 39) : 30;
+    }
+
+    if (car.tyreLife < wearTrigger) {
+      const nextDry = this.pickPlanDryCompound(car, lapsLeft, plan, chief);
+      queueAutoPit(nextDry, car.tyreLife < 32 ? '輪胎逼近胎崖緊急進站' : `依【${planMeta.name}】計畫進站換胎`);
+      return;
+    }
+
+    // Throttle next routine check according to Strategy Chief's reaction speed
+    car.aiReactCooldown = Math.max(6, Math.round(chief.reactCooldownSec * 0.45));
   }
 
-  pickSmartDryCompound(car, lapsLeft) {
+  pickPlanDryCompound(car, lapsLeft, plan = 'one_stop', chief = null) {
     const used = car.usedDryCompounds;
     const estS = estimateTyreLaps('S', this.circuit, car.team.stats.tyreCare, car.driver.tyreMgmt);
     const estM = estimateTyreLaps('M', this.circuit, car.team.stats.tyreCare, car.driver.tyreMgmt);
+
     let order;
-    if (lapsLeft <= estS + 1) order = ['S', 'M', 'H'];
-    else if (lapsLeft <= estM + 2) order = ['M', 'H', 'S'];
-    else order = ['H', 'M', 'S'];
+    if (plan === 'two_stop' || plan === 'undercut') {
+      // Prefer faster compounds for aggressive stint / Undercut burst
+      if (lapsLeft <= estS + 2) order = ['S', 'M', 'H'];
+      else if (lapsLeft <= estM + 2 || car.pitCount === 0) order = ['M', 'S', 'H'];
+      else order = ['H', 'M', 'S'];
+    } else {
+      // one_stop or sc_wait: prioritize reaching checkered flag cleanly without extra stops
+      if (lapsLeft <= estS + 1) order = ['S', 'M', 'H'];
+      else if (lapsLeft <= estM + 2) order = ['M', 'H', 'S'];
+      else order = ['H', 'M', 'S'];
+    }
+
+    // Low-IQ (2★) Strategy Chief occasionally makes a suboptimal compound call (~18% chance)!
+    if (chief && chief.blunderRate > 0 && Math.random() < chief.blunderRate) {
+      order = [order[1], order[0], order[2]];
+    }
 
     if (!this.wetRaceOccurred && !car.usedWetTyre && used.length < 2) {
       const compliant = order.find(c => !used.includes(c));
       if (compliant) return compliant;
     }
     return order[0];
+  }
+
+  pickSmartDryCompound(car, lapsLeft) {
+    return this.pickPlanDryCompound(car, lapsLeft, car.strategyPlan || 'one_stop', this.strategyChief);
   }
 
   updateWeather(dtRaceSec) {

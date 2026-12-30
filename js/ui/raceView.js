@@ -8,8 +8,10 @@ import {
   WEATHER_STATES, generateWeekendWeather, runQuickQualifying, formatLapTime
 } from '../engine/qualifying.js';
 import {
-  RaceSimulator, TYRE_SPECS, estimateTyreLaps, getTyrePaceEffect
-} from '../engine/raceSim.js?v=20261230d';
+  RaceSimulator, TYRE_SPECS, PIT_STRATEGY_PLANS,
+  getStrategyChiefProfile, estimateStrategyStintPlan,
+  estimateTyreLaps, getTyrePaceEffect
+} from '../engine/raceSim.js?v=20261230e';
 import { getActiveSponsor, settleRaceFinances } from '../engine/finance.js';
 import { tickDevelopmentAfterRace } from '../engine/development.js?v=20261230d';
 import { evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
@@ -21,7 +23,7 @@ import { Race2DRenderer } from '../art/race2dRenderer.js?v=20261230c';
 import { IncidentCutawayRenderer } from '../art/incidentCutaway.js';
 import { renderLivePitStopSVG } from '../art/pitStopSvg.js';
 import { getCircuitTheme } from '../data/circuitThemes.js';
-import { renderChibiDriverPortraitSVG } from '../art/chibiPortraitSvg.js';
+import { renderChibiDriverPortraitSVG, renderEngineerAvatarSVG } from '../art/chibiPortraitSvg.js';
 import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230d';
 import { sfx } from '../art/audio.js';
 
@@ -41,6 +43,8 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     step: 'briefing', // briefing | qualifying | grid | live | debrief
     qualiResult: null,
     startTyres: [defaultTyre, defaultTyre === 'M' ? 'S' : defaultTyre],
+    startStrategies: [defaultTyre === 'S' ? 'two_stop' : 'one_stop', defaultTyre === 'M' ? 'two_stop' : 'one_stop'],
+    startAutoModes: [false, false],
     sim: null,
     summary: null,
     financeReport: null,
@@ -323,80 +327,124 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     });
   }
 
-  // ==================== STEP 3: 發車格與雙車起步選胎 ====================
+  // ==================== STEP 3: 發車格與雙車起步選胎＋換胎策略指示 ====================
   function renderGridSetup() {
     const phases = weekendWeather.phases;
     const phaseLaps = weekendWeather.phaseLaps;
     const startW = WEATHER_STATES[phases[0]];
     const willRain = phases.some(p => p === 'LIGHT_RAIN' || p === 'HEAVY_RAIN');
+    const chief = getStrategyChiefProfile(state);
 
     rootContainer.innerHTML = `
       <div class="race-screen">
         <div class="top-bar">
           <div>
-            <div class="team-name-sm">${circuit.flag} 起步輪胎策略設定</div>
+            <div class="team-name-sm">${circuit.flag} 起步輪胎與換胎策略</div>
             <div class="season-sub">步驟 3/5・起跑天氣：${startW.icon} ${startW.label}（濕度 ${startW.targetWetness}%）</div>
           </div>
           <span class="badge badge-gold">${circuit.laps} 圈</span>
         </div>
 
-        <div class="page-scroll">
+        <div class="page-scroll" style="gap:9px;">
           <!-- 天氣簡要條 -->
-          <div class="card" style="padding:9px;">
-            <div class="row-between" style="margin-bottom:6px;">
+          <div class="card" style="padding:8px 10px;">
+            <div class="row-between" style="margin-bottom:5px;">
               <span class="card-title">🌦️ 賽程天氣演變</span>
               <span class="badge ${willRain ? 'badge-cyan' : 'badge-green'}">${willRain ? '⚠️ 本場有降雨可能' : '☀️ 全程乾地（需用滿2種乾胎）'}</span>
             </div>
             <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:5px; text-align:center;">
               ${phases.map((p, i) => `
-                <div style="background:#0d121d; border-radius:8px; padding:4px;">
-                  <div class="text-dim mono" style="font-size:10px;">L${phaseLaps[i]}</div>
-                  <div style="font-size:16px;">${WEATHER_STATES[p].icon}</div>
+                <div style="background:#0d121d; border-radius:8px; padding:3px;">
+                  <div class="text-dim mono" style="font-size:9.5px;">L${phaseLaps[i]}</div>
+                  <div style="font-size:15px;">${WEATHER_STATES[p].icon}</div>
                 </div>
               `).join('')}
             </div>
           </div>
 
-          <!-- 雙車起步選胎卡 -->
+          <!-- 現任策略與換胎主管能力簡報（決定「🤖自動」臨場決策水準） -->
+          <div class="card col" style="padding:9px 10px; gap:6px; border-left:3.5px solid ${chief.tierColor}; background:linear-gradient(155deg, #161f32 0%, #0e1422 100%);">
+            <div class="row-between">
+              <div class="row" style="gap:8px; min-width:0;">
+                ${renderEngineerAvatarSVG(chief.eng, 34)}
+                <div style="min-width:0;">
+                  <div style="font-size:12px; font-weight:900; color:#fff;">
+                    🧠 策略主管：${chief.name} <span class="text-gold">${'★'.repeat(chief.stars)}</span>
+                  </div>
+                  <div class="text-dim" style="font-size:10px;">能力 ${chief.rating}・自動策略臨場判斷等級：<strong style="color:${chief.tierColor};">${chief.tierLabel}</strong></div>
+                </div>
+              </div>
+              <span class="badge mono" style="color:${chief.tierColor}; border:1px solid ${chief.tierColor}66;">${chief.rating}分</span>
+            </div>
+            <div class="row" style="flex-wrap:wrap; gap:4px; font-size:9.5px;">
+              <span class="badge">⚡ 反應 ~${chief.reactCooldownSec}s</span>
+              <span class="badge">🚨 SC把握 ${Math.round(chief.scReactChance * 100)}%</span>
+              <span class="badge ${chief.trafficAware ? 'badge-cyan' : ''}">${chief.trafficAware ? '✅ 防亂流Undercut' : '⚠️ 無亂流預判'}</span>
+              <span class="badge ${chief.weatherPreempt ? 'badge-green' : ''}">${chief.weatherPreempt ? '✅ 氣象轉折預判' : '⚠️ 雨勢反應較慢'}</span>
+            </div>
+          </div>
+
+          <!-- 雙車起步選胎＋換胎策略指示卡 -->
           ${playerDrivers.map((drv, slot) => {
             const g = ctxState.qualiResult.grid.find(x => x.driver.id === drv.id);
             const selected = ctxState.startTyres[slot];
+            const stratId = ctxState.startStrategies[slot] || 'one_stop';
+            const autoOn = Boolean(ctxState.startAutoModes[slot]);
+            const stintHint = estimateStrategyStintPlan(selected, stratId, circuit, state.playerTeam.stats.tyreCare, drv.tyreMgmt, willRain);
             return `
-              <div class="card col" style="gap:8px;">
+              <div class="card col" style="gap:7px; padding:10px;">
                 <div class="row-between">
-                  <div class="row">
-                    ${renderChibiDriverPortraitSVG(drv, { size: 44, showNumber: true, suitColor: state.playerTeam.colors.primary })}
-                    <div>
-                      <div style="font-size:14px; font-weight:900;">Car ${slot + 1}・${drv.zhName} <span class="mono text-cyan">${drv.code}</span></div>
-                      <div class="text-dim">起跑順位 <strong class="text-gold">P${g?.gridPos || 18}</strong>・保胎能力 ${drv.tyreMgmt}</div>
+                  <div class="row" style="gap:8px; min-width:0;">
+                    ${renderChibiDriverPortraitSVG(drv, { size: 40, showNumber: true, suitColor: state.playerTeam.colors.primary })}
+                    <div style="min-width:0;">
+                      <div style="font-size:13px; font-weight:900;">Car ${slot + 1}・${drv.zhName} <span class="mono text-cyan">${drv.code}</span></div>
+                      <div class="text-dim">起跑 <strong class="text-gold">P${g?.gridPos || 18}</strong>・保胎 ${drv.tyreMgmt}</div>
                     </div>
                   </div>
-                  <span class="tyre-dot lg tyre-${selected}">${selected}</span>
+                  <div class="row" style="gap:6px;">
+                    <button type="button" class="strat-auto-toggle ${autoOn ? 'on' : ''}" data-start-auto="${slot}" title="開賽時自動由策略主管依指示指揮">
+                      ${autoOn ? '🤖 開賽自動' : '🎮 開賽手動'}
+                    </button>
+                    <span class="tyre-dot lg tyre-${selected}">${selected}</span>
+                  </div>
                 </div>
 
-                <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:5px;">
+                <!-- 起步輪胎 5 選 1 -->
+                <div style="display:grid; grid-template-columns:repeat(5,1fr); gap:4px;">
                   ${['S', 'M', 'H', 'I', 'W'].map(code => {
                     const est = estimateTyreLaps(code, circuit, state.playerTeam.stats.tyreCare, drv.tyreMgmt);
                     const active = selected === code;
                     return `
-                      <button data-start-slot="${slot}" data-start-tyre="${code}"
-                        style="background:${active ? 'rgba(0,229,255,0.2)' : '#0e1420'}; border:1.5px solid ${active ? TYRE_COLORS[code] : 'var(--border)'}; border-radius:10px; padding:7px 2px; cursor:pointer; color:#fff; display:flex; flex-direction:column; align-items:center; gap:3px;">
-                        <span class="tyre-dot tyre-${code}">${code}</span>
-                        <span style="font-size:9.5px; font-weight:800;">${code === 'S' ? '軟胎' : code === 'M' ? '中性' : code === 'H' ? '硬胎' : code === 'I' ? '半雨' : '全雨'}</span>
-                        <span class="mono text-dim" style="font-size:9.5px;">~${est}圈</span>
+                      <button type="button" data-start-slot="${slot}" data-start-tyre="${code}"
+                        style="background:${active ? 'rgba(0,229,255,0.2)' : '#0e1420'}; border:1.5px solid ${active ? TYRE_COLORS[code] : 'var(--border)'}; border-radius:9px; padding:5px 2px; cursor:pointer; color:#fff; display:flex; flex-direction:column; align-items:center; gap:2px;">
+                        <span class="tyre-dot sm tyre-${code}">${code}</span>
+                        <span style="font-size:9px; font-weight:800;">${code === 'S' ? '軟胎' : code === 'M' ? '中性' : code === 'H' ? '硬胎' : code === 'I' ? '半雨' : '全雨'}</span>
+                        <span class="mono text-dim" style="font-size:9px;">~${est}圈</span>
                       </button>
                     `;
                   }).join('')}
+                </div>
+
+                <!-- 換胎策略指示（給自動策略主管執行） -->
+                <div class="col" style="gap:4px; margin-top:2px;">
+                  <div class="row-between" style="font-size:10px;">
+                    <span style="font-weight:800; color:#cbd5e1;">📋 換胎策略指示（供 🤖 自動策略主管執行）</span>
+                  </div>
+                  <div class="strat-plan-grid">
+                    ${PIT_STRATEGY_PLANS.map(p => `
+                      <button type="button" class="strat-plan-btn ${stratId === p.id ? 'active' : ''}" data-strat-slot="${slot}" data-strat-id="${p.id}" title="${p.desc}">
+                        <span>${p.icon}</span>
+                        <span>${p.name}</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                  <div class="strat-stint-preview mono">🛣️ ${stintHint}</div>
                 </div>
               </div>
             `;
           }).join('')}
 
-          <div class="card text-dim" style="font-size:11px; line-height:1.5;">
-            💡 <strong>領隊策略提示：</strong>軟胎起跑加速快、容易首圈超車並執行早期 <strong>Undercut</strong>；中性／硬胎耐久度高，適合延後進站執行 <strong>Overcut</strong> 或等待安全車／降雨窗口！
-          </div>
-
-          <button id="rw-lights-out" class="btn btn-primary btn-block" style="padding:15px; font-size:16px;">
+          <button id="rw-lights-out" class="btn btn-primary btn-block" style="padding:14px; font-size:15px;">
             🚦 進入發車格・五紅燈起跑！
           </button>
         </div>
@@ -407,6 +455,23 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       btn.addEventListener('click', () => {
         sfx.playClick();
         ctxState.startTyres[Number(btn.dataset.startSlot)] = btn.dataset.startTyre;
+        renderGridSetup();
+      });
+    });
+
+    rootContainer.querySelectorAll('[data-strat-id]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sfx.playClick();
+        ctxState.startStrategies[Number(btn.dataset.stratSlot)] = btn.dataset.stratId;
+        renderGridSetup();
+      });
+    });
+
+    rootContainer.querySelectorAll('[data-start-auto]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sfx.playClick();
+        const s = Number(btn.dataset.startAuto);
+        ctxState.startAutoModes[s] = !ctxState.startAutoModes[s];
         renderGridSetup();
       });
     });
@@ -495,6 +560,10 @@ export function mountRaceWeekend(rootContainer, state, actions) {
         onFinish: summary => {
           finalizeAndGoDebrief(summary);
         }
+      },
+      {
+        strategies: [...ctxState.startStrategies],
+        autoStart: [...ctxState.startAutoModes]
       }
     );
     ctxState.sim = sim;
@@ -887,6 +956,13 @@ export function mountRaceWeekend(rootContainer, state, actions) {
 
     // Event delegation for Dual Car Command Cards
     rootEl.querySelector('#live-dual-cards').addEventListener('click', e => {
+      const planBtn = e.target.closest('[data-plan-car]');
+      if (planBtn) {
+        sfx.playClick();
+        sim.cycleStrategyPlan(planBtn.dataset.planCar);
+        updateHudUI();
+        return;
+      }
       const autoBtn = e.target.closest('[data-auto-car]');
       if (autoBtn) {
         sfx.playClick();
@@ -1423,6 +1499,14 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       card.classList.toggle('tyre-critical', !c.dnf && c.tyreLife < 26);
       card.classList.toggle('auto-active', Boolean(c.autoMode));
 
+      const planBtn = card.querySelector('[data-plan-car]');
+      if (planBtn) {
+        const pm = PIT_STRATEGY_PLANS.find(p => p.id === c.strategyPlan) || PIT_STRATEGY_PLANS[0];
+        planBtn.textContent = pm.short;
+        planBtn.title = `策略指示：${pm.name}（點擊切換 1停／2停／UC／SC）`;
+        planBtn.classList.toggle('active', Boolean(c.autoMode));
+      }
+
       const autoBtn = card.querySelector('[data-auto-car]');
       if (autoBtn) {
         autoBtn.classList.toggle('active', Boolean(c.autoMode));
@@ -1907,8 +1991,9 @@ function buildCarCommandCardShell(car) {
             <div class="text-dim mono js-gap" style="font-size:9.5px;">--</div>
           </div>
         </div>
-        <div class="row" style="gap:3px; flex-shrink:0;">
-          <button class="auto-pill-btn" data-auto-car="${car.id}" title="切換 AI 自動協助">🎮手動</button>
+        <div class="row" style="gap:2.5px; flex-shrink:0;">
+          <button class="plan-pill-btn mono" data-plan-car="${car.id}" title="點擊切換自動換胎策略指示">${(PIT_STRATEGY_PLANS.find(p => p.id === car.strategyPlan) || PIT_STRATEGY_PLANS[0]).short}</button>
+          <button class="auto-pill-btn ${car.autoMode ? 'active' : ''}" data-auto-car="${car.id}" title="切換策略主管自動指揮">${car.autoMode ? '🤖自動' : '🎮手動'}</button>
           <span class="car-pos-badge mono js-pos">P${car.pos}</span>
         </div>
       </div>

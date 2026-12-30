@@ -6,10 +6,10 @@ import {
 import { renderOnboarding } from './ui/onboarding.js';
 import { renderDashboard } from './ui/dashboard.js?v=20261230d';
 import { renderGarage } from './ui/garage.js?v=20261230d';
-import { renderStaff } from './ui/staff.js';
+import { renderStaff } from './ui/staff.js?v=20261230e';
 import { renderFinanceView } from './ui/financeView.js';
 import { renderCalendarView } from './ui/calendarView.js';
-import { mountRaceWeekend } from './ui/raceView.js?v=20261230d';
+import { mountRaceWeekend } from './ui/raceView.js?v=20261230e';
 import { sfx } from './art/audio.js';
 
 const appEl = document.getElementById('app');

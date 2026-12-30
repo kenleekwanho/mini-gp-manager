@@ -2,7 +2,7 @@
 
 import { getPlayerDrivers, getEngineerByRole, getTeamById, saveGameState } from '../state.js';
 import { getDriverOverall } from '../data/drivers.js';
-import { ENGINEER_ROLES, ENGINEERS_POOL } from '../data/engineers.js';
+import { ENGINEER_ROLES, ENGINEERS_POOL } from '../data/engineers.js?v=20261230e';
 import { recordSpend } from '../engine/finance.js';
 import { evaluateDriverTransfer } from '../engine/transfers.js';
 import {
@@ -167,6 +167,13 @@ function renderDriversSection(state, playerDrivers) {
   `;
 }
 
+function getStrategyTierBadge(rating) {
+  if (rating >= 94) return '<span class="badge badge-gold">AI👑神算</span>';
+  if (rating >= 86) return '<span class="badge badge-cyan">AI💎專家</span>';
+  if (rating >= 76) return '<span class="badge badge-green">AI✅穩健</span>';
+  return '<span class="badge">AI⚠️基礎</span>';
+}
+
 function renderEngineersSection(state) {
   return `
     <div class="card-title">🧠 現任四大部門主管</div>
@@ -177,7 +184,10 @@ function renderEngineersSection(state) {
         <div class="card col" style="gap:8px;">
           <div class="row-between">
             <div class="card-title">${role.icon} ${role.name}</div>
-            <span class="badge badge-cyan mono">能力 ${cur?.rating || 65}</span>
+            <div class="row" style="gap:4px;">
+              ${role.id === 'strategy' ? getStrategyTierBadge(cur?.rating || 69) : ''}
+              <span class="badge badge-cyan mono">能力 ${cur?.rating || 65}</span>
+            </div>
           </div>
           <div class="text-dim">${role.desc}</div>
 
@@ -198,7 +208,7 @@ function renderEngineersSection(state) {
               <div class="row">
                 ${renderEngineerAvatarSVG(e, 32)}
                 <div>
-                  <div style="font-size:12px; font-weight:800;">${e.name} <span class="text-gold">${'★'.repeat(e.stars)}</span> <span class="mono text-cyan">${e.rating}</span></div>
+                  <div style="font-size:12px; font-weight:800;">${e.name} <span class="text-gold">${'★'.repeat(e.stars)}</span> <span class="mono text-cyan">${e.rating}</span> ${role.id === 'strategy' ? getStrategyTierBadge(e.rating) : ''}</div>
                   <div class="text-dim">${e.specialty}・薪 $${e.salary}M・簽約 $${e.signFee}M</div>
                 </div>
               </div>

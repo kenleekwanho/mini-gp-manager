@@ -5,7 +5,7 @@ export const ENGINEER_ROLES = [
   { id: 'engine', name: '動力總監', icon: '⚡', desc: '加速引擎研發、提高直線馬力升級幅度與折扣' },
   { id: 'aero', name: '空力首席', icon: '🌬️', desc: '強化空氣動力研發、高速彎下壓力突破率提升' },
   { id: 'chassis', name: '底盤主管', icon: '🔩', desc: '強化車身結構、低速彎抓地與懸掛保胎調校' },
-  { id: 'strategy', name: '策略與換胎主管', icon: '⏱️', desc: '壓縮實際進站換胎秒數、降低換胎失誤並提升胎耗分析' }
+  { id: 'strategy', name: '策略與換胎主管', icon: '⏱️', desc: '縮短進站換胎秒數，並大幅提升正賽「🤖自動」模式對天氣、安全車、Undercut 與防車陣的臨場決策能力' }
 ];
 
 export const ENGINEERS_POOL = [
