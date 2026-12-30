@@ -17,7 +17,7 @@ import { getTeamPerformanceMetrics } from '../data/teams.js';
 import {
   renderCircuitMiniSVG, drawChibiCarTopDown, drawSafetyCarTopDown, TYRE_COLORS
 } from '../art/chibiCarSvg.js';
-import { Race2DRenderer } from '../art/race2dRenderer.js?v=20261230b';
+import { Race2DRenderer } from '../art/race2dRenderer.js?v=20261230c';
 import { IncidentCutawayRenderer } from '../art/incidentCutaway.js';
 import { renderLivePitStopSVG } from '../art/pitStopSvg.js';
 import { getCircuitTheme } from '../data/circuitThemes.js';
@@ -53,7 +53,10 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     eventRestoreTimer: null,
     autoPauseEvent: false,
     viewMode: 'scenic2d', // 'scenic2d' (Mini Motor Racing 2D live view) | 'tactical' (Full overview telemetry map)
-    followTarget: null, // carId | 'leader'
+    followTarget: null, // carId | 'leader' | 'auto'
+    autoDirectorCarId: null, // active car chosen by TV Auto-Director
+    autoDirectorTimer: 0,
+    camSnapNeeded: false, // instant camera cut when user or director switches followed driver!
     camMode: 'overview', // used in tactical mode: 'overview' | carId
     trackExpanded: false, // true = 100% full-width expanded track viewport
     manualZoom: 1.0, // 1.0 .. 3.0 interactive track zoom
@@ -547,6 +550,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
             <!-- 視角與鏡頭切換列（右上） -->
             <div class="cam-toolbar">
               <button class="cam-pill active" id="btn-view-mode" title="切換 2D 實景 / 戰術全覽圖">🏎️實景</button>
+              <button class="cam-pill" data-cam="auto" title="導播自動切換精彩車手鏡頭">📺自動</button>
               ${pCars.map((c, idx) => `<button class="cam-pill ${idx === 0 ? 'active' : ''}" data-cam="${c.id}">${c.code}</button>`).join('')}
               <button class="cam-pill" data-cam="leader" title="跟拍全場領跑 / 全覽">👑領跑</button>
             </div>
@@ -768,7 +772,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       syncCamPills();
     });
 
-    // Camera target switcher
+    // Camera target switcher (📺自動 / Car 1 / Car 2 / 👑領跑)
     rootEl.querySelectorAll('[data-cam]').forEach(b => {
       b.addEventListener('click', () => {
         sfx.playClick();
@@ -777,13 +781,21 @@ export function mountRaceWeekend(rootContainer, state, actions) {
         ctxState.selectedCarId = null;
         ctxState.panX = 0;
         ctxState.panY = 0;
-        if (ctxState.viewMode === 'scenic2d') {
+        ctxState.camSnapNeeded = true;
+        if (key === 'auto') {
+          ctxState.followTarget = 'auto';
+          ctxState.autoDirectorTimer = 0; // immediately pick best live car!
+          if (ctxState.viewMode !== 'scenic2d') {
+            ctxState.viewMode = 'scenic2d';
+          }
+        } else if (ctxState.viewMode === 'scenic2d') {
           ctxState.followTarget = key;
         } else {
           ctxState.camMode = key === 'leader' ? 'overview' : key;
           if (ctxState.camMode === 'overview') ctxState.manualZoom = 1.0;
         }
         syncCamPills();
+        updateTimingTowerUI();
       });
     });
 
@@ -912,18 +924,21 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       const focusHead = e.target.closest('[data-focus-car]');
       if (focusHead) {
         sfx.playClick();
+        dismissIncidentCam();
         const cid = focusHead.dataset.focusCar;
         ctxState.selectedCarId = null;
+        ctxState.camSnapNeeded = true;
         if (ctxState.viewMode === 'scenic2d') {
           ctxState.followTarget = cid;
         } else {
           ctxState.camMode = ctxState.camMode === cid ? 'overview' : cid;
         }
         syncCamPills();
+        updateTimingTowerUI();
       }
     });
 
-    // Event delegation for Left Timing Tower (toggle INT/LDR header OR click any rival to follow & scout tyres!)
+    // Event delegation for Left Timing Tower (persistent DOM rows -> ZERO swallowed taps/clicks!)
     rootEl.querySelector('#live-timing-tower').addEventListener('click', e => {
       if (e.target.closest('#btn-tt-gap-mode')) {
         sfx.playClick();
@@ -934,8 +949,19 @@ export function mountRaceWeekend(rootContainer, state, actions) {
       const row = e.target.closest('[data-tt-car]');
       if (!row) return;
       sfx.playClick();
+      dismissIncidentCam();
       const cid = row.dataset.ttCar;
       ctxState.selectedCarId = ctxState.selectedCarId === cid ? null : cid;
+      ctxState.camSnapNeeded = true;
+      if (ctxState.selectedCarId) {
+        ctxState.panX = 0;
+        ctxState.panY = 0;
+        if (ctxState.viewMode === 'tactical') {
+          ctxState.camMode = cid;
+        }
+      } else if (ctxState.viewMode === 'tactical') {
+        ctxState.camMode = 'overview';
+      }
       syncCamPills();
       updateTimingTowerUI();
     });
@@ -989,6 +1015,11 @@ export function mountRaceWeekend(rootContainer, state, actions) {
         }
       }
 
+      // TV Auto-Director: when 📺自動 is active, automatically cuts to pitting player cars, close battles, or cycles cars!
+      if (ctxState.viewMode === 'scenic2d' && ctxState.followTarget === 'auto' && !ctxState.selectedCarId && !ctxState.incidentCam) {
+        updateAutoDirectorTarget(dtReal);
+      }
+
       if (ctxState.incidentCam && ctxState.incidentCam.timer > 0) {
         cutawayRenderer.render(canvas, ctx2d, ctxState.incidentCam, dtReal, now / 1000);
       } else if (ctxState.viewMode === 'scenic2d') {
@@ -997,7 +1028,7 @@ export function mountRaceWeekend(rootContainer, state, actions) {
         drawLiveTrackCanvas(canvas, ctx2d, sim, ctxState, raindrops, dtReal, now / 1000);
       }
 
-      // Zero-lag Timing Tower sync (~20Hz + instant flush whenever any car overtakes/pits/DNFs!)
+      // Zero-lag in-place Timing Tower sync (~20Hz + instant flush whenever any car overtakes/pits/DNFs!)
       ttAccum += dtReal;
       const orderSig = sim.cars.map(c => `${c.id}${c.inPit ? 'P' : c.dnf ? 'D' : ''}`).join(',');
       if (ttAccum >= 0.05 || orderSig !== lastOrderSig) {
@@ -1140,75 +1171,196 @@ export function mountRaceWeekend(rootContainer, state, actions) {
     `).join('');
   }
 
+  function updateAutoDirectorTarget(dtReal) {
+    const sim = ctxState.sim;
+    if (!sim) return;
+    const alive = sim.cars.filter(c => !c.dnf);
+    if (!alive.length) return;
+
+    // Immediate cut if a player car enters the pit lane!
+    const pittingPlayer = alive.find(c => c.isPlayer && c.inPit);
+    if (pittingPlayer) {
+      if (ctxState.autoDirectorCarId !== pittingPlayer.id) {
+        ctxState.autoDirectorCarId = pittingPlayer.id;
+        ctxState.camSnapNeeded = true;
+      }
+      ctxState.autoDirectorTimer = 4.5;
+      return;
+    }
+
+    const curStillAlive = alive.some(c => c.id === ctxState.autoDirectorCarId);
+    ctxState.autoDirectorTimer -= dtReal;
+    if (curStillAlive && ctxState.autoDirectorTimer > 0) return;
+
+    // Score each candidate for broadcast drama (player battles > top-10 overtakes > cycling player cars & leader)
+    const pAlive = alive.filter(c => c.isPlayer);
+    const pBattle = pAlive.find(c => c.gapAhead > 0 && c.gapAhead < 0.95 && c.id !== ctxState.autoDirectorCarId)
+      || pAlive.find(c => c.gapAhead > 0 && c.gapAhead < 0.95);
+    const topBattle = alive.slice(1, 10)
+      .filter(c => !c.inPit && c.gapAhead > 0 && c.gapAhead < 0.65 && c.id !== ctxState.autoDirectorCarId)
+      .sort((a, b) => a.gapAhead - b.gapAhead)[0];
+
+    let nextCar = null;
+    if (pBattle) {
+      nextCar = pBattle;
+    } else if (topBattle && Math.random() < 0.55) {
+      nextCar = topBattle;
+    } else {
+      // Smoothly cycle through Player Car 1 -> Player Car 2 -> Race Leader
+      const cyclePool = [...pAlive, alive[0]].filter((c, i, arr) => c && arr.findIndex(x => x.id === c.id) === i);
+      const curIdx = cyclePool.findIndex(c => c.id === ctxState.autoDirectorCarId);
+      nextCar = cyclePool[(curIdx + 1) % cyclePool.length] || alive[0];
+    }
+
+    if (nextCar && nextCar.id !== ctxState.autoDirectorCarId) {
+      ctxState.autoDirectorCarId = nextCar.id;
+      ctxState.camSnapNeeded = true;
+    }
+    ctxState.autoDirectorTimer = 7.5;
+  }
+
+  // Persistent DOM-node cache for Timing Tower so real human clicks/taps are NEVER swallowed by innerHTML rebuilds!
+  let ttDomCache = null;
+
+  function ensureTimingTowerDOM(tower, sim) {
+    if (ttDomCache && ttDomCache.tower === tower) return ttDomCache;
+    tower.innerHTML = `
+      <div class="tt-header">
+        <span class="mono" style="width:16px; text-align:right;">P</span>
+        <span style="flex:1; padding-left:4px;">車手</span>
+        <button type="button" class="tt-mode-btn mono" id="btn-tt-gap-mode" title="點擊切換：INT 前車間隔 / LDR 落後領跑">INT⇄</button>
+        <span style="width:19px; text-align:center;" title="外圈代表即時輪胎剩餘壽命">🛞</span>
+      </div>
+      <div class="tt-scout-bar" id="tt-scout-bar" style="display:none;">
+        <span class="mono js-sc-code" style="font-weight:900; color:#fff;"></span>
+        <span class="mono js-sc-life" style="font-weight:800;"></span>
+        <span class="mono js-sc-delta" style="font-weight:900;"></span>
+      </div>
+      <div class="tt-rows-wrap" id="tt-rows-wrap"></div>
+    `;
+    const rowsWrap = tower.querySelector('#tt-rows-wrap');
+    const rowMap = new Map();
+    for (const c of sim.cars) {
+      const row = document.createElement('div');
+      row.className = 'tt-row';
+      row.dataset.ttCar = c.id;
+      row.innerHTML = `
+        <span class="tt-pos mono"></span>
+        <span class="tt-bar"></span>
+        <span class="tt-code mono"></span>
+        <span class="tt-pen-tag" style="display:none;"></span>
+        <span class="tt-gap mono"></span>
+        <span class="tyre-ring"><span class="tyre-ring-core"></span></span>
+      `;
+      rowsWrap.appendChild(row);
+      rowMap.set(c.id, {
+        el: row,
+        posEl: row.querySelector('.tt-pos'),
+        barEl: row.querySelector('.tt-bar'),
+        codeEl: row.querySelector('.tt-code'),
+        penEl: row.querySelector('.tt-pen-tag'),
+        gapEl: row.querySelector('.tt-gap'),
+        ringEl: row.querySelector('.tyre-ring'),
+        coreEl: row.querySelector('.tyre-ring-core')
+      });
+    }
+    ttDomCache = {
+      tower,
+      modeBtn: tower.querySelector('#btn-tt-gap-mode'),
+      scoutBar: tower.querySelector('#tt-scout-bar'),
+      scCode: tower.querySelector('.js-sc-code'),
+      scLife: tower.querySelector('.js-sc-life'),
+      scDelta: tower.querySelector('.js-sc-delta'),
+      rowsWrap,
+      rowMap,
+      lastRenderedOrder: ''
+    };
+    return ttDomCache;
+  }
+
   function updateTimingTowerUI() {
     const tower = rootContainer.querySelector('#live-timing-tower');
     const sim = ctxState.sim;
     if (!tower || !sim) return;
 
+    const cache = ensureTimingTowerDOM(tower, sim);
     const isLeaderMode = ctxState.gapDisplayMode === 'leader';
+    const modeLabel = isLeaderMode ? 'LDR⇄' : 'INT⇄';
+    if (cache.modeBtn.textContent !== modeLabel) cache.modeBtn.textContent = modeLabel;
+
+    // Update Rival Tyre Scout Bar in-place
     const selCar = ctxState.selectedCarId ? sim.cars.find(x => x.id === ctxState.selectedCarId) : null;
-    let scoutBar = '';
     if (selCar && !selCar.dnf) {
       const fx = getTyrePaceEffect(selCar.tyre, selCar.tyreLife);
       const lifePct = Math.round(selCar.tyreLife);
       const sign = fx.totalDelta > 0 ? '+' : '';
       const toneCol = fx.stateTone === 'fresh' ? '#00e5ff' : fx.stateTone === 'cliff' ? '#ff4d6d' : fx.stateTone === 'worn' ? '#ffd43b' : '#22e584';
-      scoutBar = `
-        <div class="tt-scout-bar">
-          <span class="mono" style="font-weight:900; color:#fff;">${selCar.code}</span>
-          <span class="mono" style="color:${toneCol}; font-weight:800;">${selCar.tyre} ${lifePct}%</span>
-          <span class="mono" style="color:${toneCol}; font-weight:900;">${sign}${fx.totalDelta.toFixed(1)}s</span>
-        </div>
-      `;
+      cache.scoutBar.style.display = 'flex';
+      cache.scCode.textContent = selCar.code;
+      cache.scLife.textContent = `${selCar.tyre} ${lifePct}%`;
+      cache.scLife.style.color = toneCol;
+      cache.scDelta.textContent = `${sign}${fx.totalDelta.toFixed(1)}s`;
+      cache.scDelta.style.color = toneCol;
+    } else {
+      cache.scoutBar.style.display = 'none';
     }
 
-    const headerHtml = `
-      <div class="tt-header">
-        <span class="mono" style="width:16px; text-align:right;">P</span>
-        <span style="flex:1; padding-left:4px;">車手</span>
-        <button type="button" class="tt-mode-btn mono" id="btn-tt-gap-mode" title="點擊切換：INT 前車間隔 / LDR 落後領跑">
-          ${isLeaderMode ? 'LDR⇄' : 'INT⇄'}
-        </button>
-        <span style="width:19px; text-align:center;" title="外圈代表即時輪胎剩餘壽命">🛞</span>
-      </div>
-      ${scoutBar}
-    `;
+    // Re-order existing row elements ONLY when standings order actually changes!
+    const orderKey = sim.cars.map(c => c.id).join(',');
+    if (cache.lastRenderedOrder !== orderKey) {
+      cache.lastRenderedOrder = orderKey;
+      for (const c of sim.cars) {
+        const refs = cache.rowMap.get(c.id);
+        if (refs) cache.rowsWrap.appendChild(refs.el);
+      }
+    }
 
-    const rowsHtml = sim.cars.map(c => {
-      const penTag = c.unservedPenaltySec > 0 ? `<span class="tt-pen-tag">+${c.unservedPenaltySec}s</span>` : '';
-      let gapText;
+    // Update every row's values in-place (zero DOM destruction!)
+    for (const c of sim.cars) {
+      const refs = cache.rowMap.get(c.id);
+      if (!refs) continue;
+
+      const isFollowedByAuto = ctxState.followTarget === 'auto' && !ctxState.selectedCarId && ctxState.autoDirectorCarId === c.id;
+      const cls = `tt-row${c.isPlayer ? ' is-player' : ''}${ctxState.selectedCarId === c.id ? ' is-selected' : ''}${isFollowedByAuto ? ' is-auto-cam' : ''}${c.dnf ? ' is-dnf' : ''}`;
+      if (refs.el.className !== cls) refs.el.className = cls;
+
+      const posStr = String(c.pos);
+      if (refs.posEl.textContent !== posStr) refs.posEl.textContent = posStr;
+      refs.barEl.style.background = c.colors.primary;
+      if (refs.codeEl.textContent !== c.code) refs.codeEl.textContent = c.code;
+
+      if (c.unservedPenaltySec > 0) {
+        refs.penEl.style.display = 'inline';
+        refs.penEl.textContent = `+${c.unservedPenaltySec}s`;
+      } else if (refs.penEl.style.display !== 'none') {
+        refs.penEl.style.display = 'none';
+      }
+
       if (c.dnf) {
-        gapText = 'OUT';
+        refs.gapEl.textContent = 'OUT';
+        refs.gapEl.classList.remove('tt-pit-tag');
       } else if (c.inPit) {
-        gapText = '<span class="tt-pit-tag">PIT</span>';
-      } else if (c.pos === 1) {
-        gapText = 'LDR';
-      } else if (isLeaderMode) {
-        gapText = c.lapsDown >= 1 ? `+${c.lapsDown}L` : `+${c.gapToLeader.toFixed(1)}`;
+        refs.gapEl.textContent = 'PIT';
+        refs.gapEl.classList.add('tt-pit-tag');
       } else {
-        gapText = c.lapsBehindAhead >= 1 ? `+${c.lapsBehindAhead}L` : `+${c.gapAhead.toFixed(1)}`;
+        refs.gapEl.classList.remove('tt-pit-tag');
+        let gapStr;
+        if (c.pos === 1) gapStr = 'LDR';
+        else if (isLeaderMode) gapStr = c.lapsDown >= 1 ? `+${c.lapsDown}L` : `+${c.gapToLeader.toFixed(1)}`;
+        else gapStr = c.lapsBehindAhead >= 1 ? `+${c.lapsBehindAhead}L` : `+${c.gapAhead.toFixed(1)}`;
+        if (refs.gapEl.textContent !== gapStr) refs.gapEl.textContent = gapStr;
       }
 
       const life = Math.max(0, Math.min(100, c.tyreLife || 0));
-      const wearDeg = Math.round(life * 3.6);
+      const wearDeg = `${Math.round(life * 3.6)}deg`;
       const ringCol = life >= 84 ? '#00e5ff' : life >= 52 ? '#22e584' : life >= 32 ? '#f59e0b' : '#ff1e3c';
-      const ringClass = life < 32 ? 'is-cliff' : life >= 84 ? 'is-fresh' : '';
-
-      return `
-        <div class="tt-row ${c.isPlayer ? 'is-player' : ''} ${ctxState.selectedCarId === c.id ? 'is-selected' : ''} ${c.dnf ? 'is-dnf' : ''}" data-tt-car="${c.id}">
-          <span class="tt-pos mono">${c.pos}</span>
-          <span class="tt-bar" style="background:${c.colors.primary};"></span>
-          <span class="tt-code mono">${c.code}</span>
-          ${penTag}
-          <span class="tt-gap mono">${gapText}</span>
-          <span class="tyre-ring tyre-c-${c.tyre} ${ringClass}" style="--wear-deg:${wearDeg}deg; --ring-col:${ringCol};" title="${c.code} ${TYRE_SPECS[c.tyre]?.name || c.tyre} 剩餘 ${Math.round(life)}%">
-            <span class="tyre-ring-core">${c.tyre}</span>
-          </span>
-        </div>
-      `;
-    }).join('');
-
-    tower.innerHTML = headerHtml + rowsHtml;
+      const ringCls = `tyre-ring tyre-c-${c.tyre}${life < 32 ? ' is-cliff' : life >= 84 ? ' is-fresh' : ''}`;
+      if (refs.ringEl.className !== ringCls) refs.ringEl.className = ringCls;
+      refs.ringEl.style.setProperty('--wear-deg', wearDeg);
+      refs.ringEl.style.setProperty('--ring-col', ringCol);
+      refs.ringEl.title = `${c.code} ${TYRE_SPECS[c.tyre]?.name || c.tyre} 剩餘 ${Math.round(life)}%`;
+      if (refs.coreEl.textContent !== c.tyre) refs.coreEl.textContent = c.tyre;
+    }
   }
 
   function updateHudUI() {

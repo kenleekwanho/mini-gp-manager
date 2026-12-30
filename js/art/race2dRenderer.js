@@ -679,9 +679,12 @@ export class Race2DRenderer {
       if (ctxState.selectedCarId) {
         targetCar = sim.cars.find(c => c.id === ctxState.selectedCarId && !c.dnf);
       }
+      if (!targetCar && ctxState.followTarget === 'auto' && ctxState.autoDirectorCarId) {
+        targetCar = sim.cars.find(c => c.id === ctxState.autoDirectorCarId && !c.dnf);
+      }
       if (!targetCar && ctxState.followTarget === 'leader') {
         targetCar = sim.cars.find(c => !c.dnf);
-      } else if (!targetCar && ctxState.followTarget) {
+      } else if (!targetCar && ctxState.followTarget && ctxState.followTarget !== 'auto') {
         targetCar = sim.cars.find(c => c.id === ctxState.followTarget && !c.dnf);
       }
       if (!targetCar) {
@@ -694,10 +697,19 @@ export class Race2DRenderer {
         const goalX = tr.x + Math.cos(tr.angle) * lookAhead;
         const goalY = tr.y + Math.sin(tr.angle) * lookAhead;
         const goalZ = tr.z || 0;
-        const lerp = 1 - Math.exp(-dtReal * (targetCar.inPit ? 8.5 : 4.4));
-        this.camX += (goalX - this.camX) * lerp;
-        this.camY += (goalY - this.camY) * lerp;
-        this.camZ += (goalZ - this.camZ) * lerp;
+        const distSq = (goalX - this.camX) * (goalX - this.camX) + (goalY - this.camY) * (goalY - this.camY);
+        if (ctxState.camSnapNeeded || distSq > 420 * 420) {
+          // Instant crisp F1 TV camera cut when switching to a different car across the circuit!
+          ctxState.camSnapNeeded = false;
+          this.camX = goalX;
+          this.camY = goalY;
+          this.camZ = goalZ;
+        } else {
+          const lerp = 1 - Math.exp(-dtReal * (targetCar.inPit ? 8.5 : 4.4));
+          this.camX += (goalX - this.camX) * lerp;
+          this.camY += (goalY - this.camY) * lerp;
+          this.camZ += (goalZ - this.camZ) * lerp;
+        }
       }
 
       const goalZoom = (targetCar && targetCar.inPit)

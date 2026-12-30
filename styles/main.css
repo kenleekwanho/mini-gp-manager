@@ -928,6 +928,16 @@ html, body {
   background: rgba(255, 212, 59, 0.22);
 }
 
+.tt-row.is-auto-cam {
+  box-shadow: inset -2.5px 0 0 #22e584;
+  background: rgba(34, 229, 132, 0.12);
+}
+
+.tt-rows-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
 .tt-row.is-dnf {
   opacity: 0.42;
 }
@@ -1128,9 +1138,9 @@ html, body {
 .cam-toolbar {
   position: absolute;
   top: 6px;
-  right: 6px;
+  right: 5px;
   display: flex;
-  gap: 3px;
+  gap: 2.5px;
   z-index: 5;
 }
 
@@ -1148,8 +1158,8 @@ html, body {
   border: 1px solid var(--border-hi);
   color: var(--text-dim);
   border-radius: 7px;
-  padding: 2.5px 5.5px;
-  font-size: 9.5px;
+  padding: 2.5px 4.5px;
+  font-size: 9px;
   font-weight: 800;
   cursor: pointer;
   backdrop-filter: blur(4px);

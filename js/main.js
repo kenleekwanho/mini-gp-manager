@@ -9,7 +9,7 @@ import { renderGarage } from './ui/garage.js?v=20261230';
 import { renderStaff } from './ui/staff.js';
 import { renderFinanceView } from './ui/financeView.js';
 import { renderCalendarView } from './ui/calendarView.js';
-import { mountRaceWeekend } from './ui/raceView.js?v=20261230b';
+import { mountRaceWeekend } from './ui/raceView.js?v=20261230c';
 import { sfx } from './art/audio.js';
 
 const appEl = document.getElementById('app');
