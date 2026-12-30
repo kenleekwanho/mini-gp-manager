@@ -1,8 +1,8 @@
 // 天氣預報生成 + 一鍵快速排位賽引擎 (Q1 -> Q2 -> Q3)
 
 import { getTeamById } from '../state.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
-import { evaluateCarSetupSynergy } from '../data/upgrades.js';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
 
 export const WEATHER_STATES = {
   SUNNY: { id: 'SUNNY', label: '晴朗乾地', icon: '☀️', targetWetness: 0 },

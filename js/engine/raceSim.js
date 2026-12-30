@@ -1,8 +1,8 @@
 // 核心即時比賽策略引擎：動態天氣、五種配方胎、胎崖、VSC/黃旗/安全車、ERS、車隊讓車、Undercut/Overcut 與進站幽靈落點預測
 
 import { getTeamById, getPlayerPitStopTime, F1_POINTS } from '../state.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
-import { evaluateCarSetupSynergy } from '../data/upgrades.js';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
 import { WEATHER_STATES } from './qualifying.js';
 
 export const TYRE_SPECS = {

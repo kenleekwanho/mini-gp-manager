@@ -7,13 +7,14 @@ import {
 import {
   ensureUpgradesState, getMaxConcurrentProjects, getUpgradeOptionPreview,
   startUpgradeProject, equipUnlockedUpgrade, getFacilityUpgradeCost, upgradeFacility
-} from '../engine/development.js?v=20261230';
+} from '../engine/development.js?v=20261230d';
 import { FACILITIES_DATA } from '../data/sponsors.js';
-import { LIVERY_PATTERNS, COLOR_SWATCHES, getTeamPerformanceMetrics } from '../data/teams.js';
+import { LIVERY_PATTERNS, COLOR_SWATCHES, getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import {
   UPGRADE_COMPONENTS, getComponentHighestStage, findUpgradeOption,
   evaluateCarSetupSynergy
-} from '../data/upgrades.js';
+} from '../data/upgrades.js?v=20261230d';
+import { ENGINEER_ROLES } from '../data/engineers.js';
 import { renderChibiCarGarageSVG, renderCarHexRadarSVG } from '../art/chibiCarSvg.js';
 import { renderPartThumbnailSVG, renderFacilityIllustrationSVG } from '../art/partThumbSvg.js';
 import { renderEngineerAvatarSVG } from '../art/chibiPortraitSvg.js';
@@ -22,33 +23,41 @@ import { sfx } from '../art/audio.js';
 let previewTyre = 'S';
 let garageSubTab = 'rd'; // 'rd' | 'paint' | 'fac'
 let selectedCompId = 'frontWing'; // chassis | frontWing | rearWing | sidepods | floor | suspension
-let showRadarInShowcase = true; // Default ON in R&D tab so hexagon upgrade preview is immediately intuitive!
+let showRadarInShowcase = false; // Keep Full Q-Chibi Car visible by default so players can preview appearance!
 let previewOption = null; // { compId, optId }
 
 function buildPreviewTeamState(state, compId, optId) {
   const upgrades = ensureUpgradesState(state);
   const clonedUpg = {};
   for (const [k, v] of Object.entries(upgrades)) {
-    clonedUpg[k] = { unlocked: [...(v.unlocked || [])], equipped: v.equipped };
+    clonedUpg[k] = {
+      unlocked: [...(v.unlocked || [])],
+      equipped: v.equipped,
+      customRolls: { ...(v.customRolls || {}) }
+    };
   }
-  if (!clonedUpg[compId]) clonedUpg[compId] = { unlocked: [], equipped: null };
+  if (!clonedUpg[compId]) clonedUpg[compId] = { unlocked: [], equipped: null, customRolls: {} };
   clonedUpg[compId].equipped = optId;
-  return { ...state.playerTeam, upgrades: clonedUpg };
+
+  // Also preview this upgrade's visual silhouette right on the Full Q-Chibi Car!
+  const clonedBodyParts = { ...(state.playerTeam.bodyParts || {}) };
+  const found = findUpgradeOption(compId, optId, upgrades);
+  if (found?.comp?.visualSlot && found?.opt?.visualId) {
+    clonedBodyParts[found.comp.visualSlot] = found.opt.visualId;
+  }
+  // If previewing Floor stage, ensure underfloor visual reflects preview stage too
+  if (compId === 'floor' && found?.stage && clonedUpg.floor.unlocked.length < found.stage) {
+    clonedUpg.floor.unlocked = [...clonedUpg.floor.unlocked, optId];
+  }
+  return { ...state.playerTeam, upgrades: clonedUpg, bodyParts: clonedBodyParts };
 }
 
 function resolveDefaultPreviewOption(state, upgrades, compId) {
   if (previewOption && previewOption.compId === compId) {
-    const exists = findUpgradeOption(compId, previewOption.optId);
+    const exists = findUpgradeOption(compId, previewOption.optId, upgrades);
     if (exists) return previewOption;
   }
-  const activeForComp = state.activeProjects?.find(p => p.compId === compId);
-  if (activeForComp?.optId) return { compId, optId: activeForComp.optId };
-  const comp = UPGRADE_COMPONENTS.find(c => c.id === compId) || UPGRADE_COMPONENTS[0];
-  const nextStage = Math.min(3, getComponentHighestStage(upgrades, comp.id) + 1);
-  const stObj = comp.stages.find(s => s.stage === nextStage) || comp.stages[0];
-  const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
-  const candidate = stObj.options.find(o => o.id !== rec.equipped) || stObj.options[0];
-  return candidate ? { compId: comp.id, optId: candidate.id } : null;
+  return null;
 }
 
 const BONUS_CHIPS = {
@@ -79,18 +88,23 @@ export function renderGarage(container, state, actions) {
   const nextCircuit = getCurrentRound(state);
   const curSynergy = evaluateCarSetupSynergy(state.playerTeam, nextCircuit, myMetrics);
 
-  // Determine live Hexagon Upgrade Preview target (when in R&D tab)
+  // Determine live Car Appearance & Radar Preview target (when in R&D tab)
   const activePreview = garageSubTab === 'rd' ? resolveDefaultPreviewOption(state, upgrades, selectedCompId) : null;
+  let previewTeam = null;
   let previewMetrics = null;
   let previewSynergy = null;
   let previewLabel = '';
   if (activePreview) {
-    const found = findUpgradeOption(activePreview.compId, activePreview.optId);
+    const found = findUpgradeOption(activePreview.compId, activePreview.optId, upgrades);
     const isAlreadyEquipped = upgrades[activePreview.compId]?.equipped === activePreview.optId;
     if (found && !isAlreadyEquipped) {
-      const simTeam = buildPreviewTeamState(state, activePreview.compId, activePreview.optId);
-      previewMetrics = getTeamPerformanceMetrics(simTeam);
-      previewSynergy = evaluateCarSetupSynergy(simTeam, nextCircuit, previewMetrics);
+      previewTeam = buildPreviewTeamState(state, activePreview.compId, activePreview.optId);
+      // Only show stat polygon preview if fixed part or already-rolled random part!
+      const hasKnownBonuses = !found.opt.isRandom || Boolean(upgrades[activePreview.compId]?.customRolls?.[activePreview.optId]);
+      if (hasKnownBonuses) {
+        previewMetrics = getTeamPerformanceMetrics(previewTeam);
+        previewSynergy = evaluateCarSetupSynergy(previewTeam, nextCircuit, previewMetrics);
+      }
       previewLabel = `${found.comp.icon}${found.opt.name}`;
     }
   }
@@ -136,13 +150,19 @@ export function renderGarage(container, state, actions) {
             </div>
           </div>
         ` : `
-          ${renderChibiCarGarageSVG(state.playerTeam, {
+          ${renderChibiCarGarageSVG(previewTeam || state.playerTeam, {
             tyre: previewTyre,
             helmet: drivers[0]?.helmet,
             number: drivers[0]?.number || '11',
             width: 282,
             height: 112
           })}
+          ${previewTeam ? `
+            <div class="row-between" style="width:100%; background:rgba(34,229,132,0.12); border:1px solid rgba(34,229,132,0.45); border-radius:7px; padding:3px 8px; font-size:10px;">
+              <span style="color:#22e584; font-weight:900;">👁 外觀預覽：${previewLabel}</span>
+              <button type="button" id="btn-clear-preview" style="background:none; border:none; color:#94a3b8; font-size:10px; font-weight:800; cursor:pointer;">✕ 恢復目前實車</button>
+            </div>
+          ` : ''}
           <div class="row-between" style="width:100%; gap:6px;">
             <div class="row" style="gap:4px;">
               ${['S', 'M', 'H', 'I', 'W'].map(t => `
@@ -191,6 +211,12 @@ export function renderGarage(container, state, actions) {
     renderGarage(container, state, actions);
   });
 
+  container.querySelector('#btn-clear-preview')?.addEventListener('click', () => {
+    sfx.playClick();
+    previewOption = null;
+    renderGarage(container, state, actions);
+  });
+
   container.querySelectorAll('[data-prev-tyre]').forEach(b => {
     b.addEventListener('click', () => {
       sfx.playClick();
@@ -207,7 +233,7 @@ export function renderGarage(container, state, actions) {
     });
   });
 
-  // Select component in 3x2 grid or top chips
+  // Select component in 3x2 grid or top chips (ALWAYS keeps current Full Car vs Radar view!)
   container.querySelectorAll('[data-sel-comp]').forEach(b => {
     b.addEventListener('click', () => {
       sfx.playClick();
@@ -218,25 +244,30 @@ export function renderGarage(container, state, actions) {
     });
   });
 
-  // Clicking a branch card body previews its exact upgrade polygon on the 6-axis Hexagon Radar!
+  // Clicking a branch card body previews its exact visual appearance on the Full Car (NEVER jumps to radar!)
   container.querySelectorAll('[data-preview-opt]').forEach(cardEl => {
     cardEl.addEventListener('click', (e) => {
-      // If user clicked the explicit CTA button inside, let CTA handler execute!
+      // If user clicked an explicit CTA button inside, let CTA handler execute!
       if (e.target.closest('[data-upg-cta]')) return;
       sfx.playClick();
-      previewOption = { compId: cardEl.dataset.upgComp, optId: cardEl.dataset.previewOpt };
-      showRadarInShowcase = true;
+      const compId = cardEl.dataset.upgComp;
+      const optId = cardEl.dataset.previewOpt;
+      if (previewOption && previewOption.compId === compId && previewOption.optId === optId) {
+        previewOption = null;
+      } else {
+        previewOption = { compId, optId };
+      }
       renderGarage(container, state, actions);
     });
   });
 
-  // Explicit CTA button inside each branch card executes R&D or free equip immediately!
+  // Explicit CTA button inside each branch card executes R&D, Re-Roll, or free equip immediately!
   container.querySelectorAll('[data-upg-cta]').forEach(b => {
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       const compId = b.dataset.upgComp;
       const optId = b.dataset.upgOpt;
-      const mode = b.dataset.upgAction; // 'equip' | 'research' | 'locked' | 'equipped' | 'busy'
+      const mode = b.dataset.upgAction; // 'equip' | 'research' | 'reroll' | 'locked' | 'equipped' | 'busy'
       sfx.playClick();
 
       if (mode === 'equip') {
@@ -244,7 +275,7 @@ export function renderGarage(container, state, actions) {
         actions.toast(res.msg, res.ok ? 'success' : 'warn');
         previewOption = null;
         renderGarage(container, state, actions);
-      } else if (mode === 'research') {
+      } else if (mode === 'research' || mode === 'reroll') {
         const res = startUpgradeProject(state, compId, optId);
         actions.toast(res.msg, res.ok ? 'success' : 'warn');
         if (res.capWarning) actions.toast(res.capWarning, 'danger');
@@ -252,8 +283,7 @@ export function renderGarage(container, state, actions) {
         actions.rerender();
       } else if (mode === 'locked') {
         previewOption = { compId, optId };
-        showRadarInShowcase = true;
-        actions.toast('🔒 請先完成前一階段研發（已於上方六維圖預覽效果）', 'warn');
+        actions.toast('🔒 請先完成前一階段研發（已於上方賽車圖預覽外觀）', 'warn');
         renderGarage(container, state, actions);
       }
     });
@@ -317,8 +347,9 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview)
 
   const comp = UPGRADE_COMPONENTS.find(c => c.id === selectedCompId) || UPGRADE_COMPONENTS[0];
   const eng = getEngineerByRole(state, comp.engineerRole);
-  const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
-  const eqInfo = rec.equipped ? findUpgradeOption(comp.id, rec.equipped) : null;
+  const roleInfo = ENGINEER_ROLES.find(r => r.id === comp.engineerRole);
+  const rec = upgrades[comp.id] || { unlocked: [], equipped: null, customRolls: {} };
+  const eqInfo = rec.equipped ? findUpgradeOption(comp.id, rec.equipped, upgrades) : null;
 
   return `
     ${activeHtml}
@@ -330,7 +361,7 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview)
         const stg = getComponentHighestStage(upgrades, c.id);
         const isBusy = state.activeProjects.some(p => p.compId === c.id);
         const eqId = upgrades[c.id]?.equipped;
-        const eqOpt = eqId ? findUpgradeOption(c.id, eqId)?.opt : null;
+        const eqOpt = eqId ? findUpgradeOption(c.id, eqId, upgrades)?.opt : null;
         const thumbId = eqOpt?.visualId || (c.id === 'floor' ? `s${stg}` : state.playerTeam.bodyParts?.[c.visualSlot] || 'box');
 
         return `
@@ -350,34 +381,117 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview)
       }).join('')}
     </div>
 
-    <!-- 選定部件：三階段 × 雙取向分支卡片 -->
+    <!-- 選定部件：三階段 ×（雙固定取向 ＋ 隨機特研組件）卡片 -->
     <div class="card col" style="gap:8px; padding:10px; border-top:2px solid ${comp.color};">
       <div class="row-between">
-        <div class="row" style="gap:6px;">
-          <span style="font-size:14px; font-weight:900;">${comp.icon} ${comp.name}研發路線</span>
-          <span class="badge" style="color:${comp.color}; border:1px solid ${comp.color}55;">${eqInfo ? `裝配 S${eqInfo.stage}・${eqInfo.opt.name}` : '原廠基礎'}</span>
+        <div class="row" style="gap:6px; min-width:0;">
+          <span style="font-size:14px; font-weight:900; white-space:nowrap;">${comp.icon} ${comp.name}研發路線</span>
+          <span class="badge" style="color:${comp.color}; border:1px solid ${comp.color}55; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${eqInfo ? `S${eqInfo.stage}・${eqInfo.opt.name}` : '原廠基礎'}</span>
         </div>
-        <div class="row" style="gap:3px;" title="${eng?.name || ''}">
+        <div class="row" style="gap:4px; flex-shrink:0;" title="${roleInfo?.name || ''}：${eng?.name || ''}（能力 ${eng?.rating || 68}）">
           ${renderEngineerAvatarSVG(eng, 22)}
-          <span class="text-gold" style="font-size:10px; font-weight:800;">${eng?.stars || 2}★</span>
+          <span class="mono text-gold" style="font-size:10px; font-weight:900;">${eng?.rating || 68}分</span>
         </div>
       </div>
 
       ${comp.stages.map(stObj => {
         const unlockedThisStage = stObj.stage <= getComponentHighestStage(upgrades, comp.id) + 1;
+        const fixedOpts = stObj.options.filter(o => !o.isRandom);
+        const randomOpt = stObj.options.find(o => o.isRandom);
+
+        const renderRandomCard = () => {
+          if (!randomOpt) return '';
+          const prev = getUpgradeOptionPreview(state, comp.id, randomOpt.id);
+          const action = prev.isInProgress
+            ? 'busy'
+            : prev.isEquipped
+              ? 'equipped'
+              : prev.isUnlocked
+                ? 'equip'
+                : prev.stageUnlocked
+                  ? 'research'
+                  : 'locked';
+          const isPreviewing = activePreview && activePreview.compId === comp.id && activePreview.optId === randomOpt.id;
+          const rInfo = prev.rollInfo;
+          const range = prev.rollRange;
+          const gradeCls = rInfo ? `grade-${rInfo.grade}` : '';
+
+          return `
+            <div class="branch-card random-exp ${action}" data-upg-comp="${comp.id}" data-preview-opt="${randomOpt.id}"
+              style="${isPreviewing ? 'border-color:#22e584; box-shadow:0 0 0 1.5px rgba(34,229,132,0.55);' : ''}">
+              <div class="row-between" style="width:100%; gap:5px;">
+                <div class="row" style="gap:5px; min-width:0;">
+                  <span class="branch-tag random-tag">${rInfo ? rInfo.tag : '🎲 隨機特研'}</span>
+                  ${rInfo
+                    ? `<span class="grade-badge ${gradeCls}">${rInfo.gradeLabel}</span>`
+                    : `<span class="badge" style="font-size:9px; color:#c084fc; border:1px solid rgba(192,132,252,0.45);">依${roleInfo?.name || '主管'}能力隨機生成</span>`}
+                </div>
+                ${prev.isEquipped
+                  ? '<span style="font-size:9px; color:#22e584; font-weight:900; flex-shrink:0;">✓ 裝配中</span>'
+                  : isPreviewing
+                    ? '<span style="font-size:8.5px; color:#22e584; font-weight:900; flex-shrink:0;">👁 外觀預覽</span>'
+                    : ''}
+              </div>
+
+              <div class="row-between" style="width:100%; gap:6px; margin-top:2px;">
+                <div style="font-size:11.5px; font-weight:900; color:${action === 'locked' ? '#94a3b8' : '#fff'};">
+                  ${action === 'locked' ? '🔒 ' : ''}${randomOpt.name}
+                  ${rInfo ? `<span class="mono text-dim" style="font-size:9.5px; margin-left:4px;">第${rInfo.rollCount || 1}次・${rInfo.totalPts}pt</span>` : ''}
+                </div>
+                <span class="mono" style="font-size:9.5px; color:#ffd43b; font-weight:800; flex-shrink:0;">
+                  ${eng?.name || '主管'}(${eng?.rating || 68}) 預估 ${range.minPts}~${range.maxPts}pt
+                </span>
+              </div>
+
+              ${rInfo ? `
+                <div class="row-between" style="width:100%; gap:6px; margin:2px 0;">
+                  <div class="row" style="gap:3px; flex-wrap:wrap;">
+                    ${renderBonusPills(prev.scaledBonuses)}
+                  </div>
+                  <span class="text-dim" style="font-size:9px; flex-shrink:0;">由 ${rInfo.rolledBy}(${rInfo.engRating}) 打造</span>
+                </div>
+              ` : `
+                <div class="text-dim" style="font-size:9.5px; text-align:left; width:100%; margin:1px 0;">
+                  🎲 完工時依現任「${roleInfo?.name || '主管'}」能力值隨機擲出 2~3 項六維強化，後續可無限重新研發刷新數值！
+                </div>
+              `}
+
+              ${prev.isUnlocked && !prev.isInProgress ? `
+                <div class="random-cta-row">
+                  <button type="button" class="branch-cta ${prev.isEquipped ? 'equipped' : 'equip'}" data-upg-cta="1" data-upg-comp="${comp.id}" data-upg-opt="${randomOpt.id}" data-upg-action="${prev.isEquipped ? 'equipped' : 'equip'}" style="border:none; cursor:pointer; font-family:var(--font-sans);">
+                    ${prev.isEquipped ? '✓ 裝配中' : '🔄 免費換裝'}
+                  </button>
+                  <button type="button" class="branch-cta reroll" data-upg-cta="1" data-upg-comp="${comp.id}" data-upg-opt="${randomOpt.id}" data-upg-action="reroll" style="border:none; cursor:pointer; font-family:var(--font-sans);">
+                    🎲 重新研發刷新 $${prev.cost}M・${prev.totalRaces}站
+                  </button>
+                </div>
+              ` : `
+                <button type="button" class="branch-cta ${action === 'research' ? 'reroll' : action}" data-upg-cta="1" data-upg-comp="${comp.id}" data-upg-opt="${randomOpt.id}" data-upg-action="${action}" style="border:none; cursor:pointer; font-family:var(--font-sans);">
+                  ${action === 'busy'
+                    ? '🎲 實驗研發中...'
+                    : action === 'locked'
+                      ? `🔒 需完成 S${stObj.stage - 1}`
+                      : `🎲 啟動隨機特研 $${prev.cost}M・${prev.totalRaces}站`
+                  }
+                </button>
+              `}
+            </div>
+          `;
+        };
+
         return `
-          <div class="col" style="gap:4px;">
+          <div class="col" style="gap:5px;">
             <div class="row-between" style="padding:0 2px;">
               <span class="mono" style="font-size:10.5px; font-weight:900; color:${unlockedThisStage ? '#fff' : '#64748b'};">
                 STAGE ${stObj.stage} ${stObj.stage === 1 ? '初階進化' : stObj.stage === 2 ? '進階強化' : '冠軍終極'}
               </span>
               <span style="font-size:9.5px; color:${unlockedThisStage ? 'var(--f1-cyan)' : '#64748b'};">
-                ${unlockedThisStage ? '雙取向擇一或全開發' : `🔒 需完成階段 ${stObj.stage - 1}`}
+                ${unlockedThisStage ? '雙固定取向 ＋ 隨機特研組件' : `🔒 需完成階段 ${stObj.stage - 1}`}
               </span>
             </div>
 
             <div class="grid-2" style="gap:7px;">
-              ${stObj.options.map(opt => {
+              ${fixedOpts.map(opt => {
                 const prev = getUpgradeOptionPreview(state, comp.id, opt.id);
                 const action = prev.isEquipped
                   ? 'equipped'
@@ -423,6 +537,8 @@ function renderSixComponentUpgradeTree(state, upgrades, maxSlots, activePreview)
                 `;
               }).join('')}
             </div>
+
+            ${renderRandomCard()}
           </div>
         `;
       }).join('')}

@@ -4,12 +4,12 @@ import {
   getCurrentRound, getPlayerDrivers, getWCCStandings, getWDCStandings,
   getTeamCarOverall, getPlayerPitStopTime, getGridAverageMetrics
 } from '../state.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import { getActiveSponsor } from '../engine/finance.js';
 import { renderChibiCarGarageSVG, renderCircuitMiniSVG, renderCarHexRadarSVG } from '../art/chibiCarSvg.js';
 import { renderChibiDriverPortraitSVG } from '../art/chibiPortraitSvg.js';
 import { getDriverOverall } from '../data/drivers.js';
-import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230';
+import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230d';
 import { sfx } from '../art/audio.js';
 
 export function renderDashboard(container, state, actions) {

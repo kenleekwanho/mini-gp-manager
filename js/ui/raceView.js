@@ -9,11 +9,11 @@ import {
 } from '../engine/qualifying.js';
 import {
   RaceSimulator, TYRE_SPECS, estimateTyreLaps, getTyrePaceEffect
-} from '../engine/raceSim.js?v=20261230b';
+} from '../engine/raceSim.js?v=20261230d';
 import { getActiveSponsor, settleRaceFinances } from '../engine/finance.js';
-import { tickDevelopmentAfterRace } from '../engine/development.js?v=20261230';
-import { evaluateCarSetupSynergy } from '../data/upgrades.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
+import { tickDevelopmentAfterRace } from '../engine/development.js?v=20261230d';
+import { evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import {
   renderCircuitMiniSVG, drawChibiCarTopDown, drawSafetyCarTopDown, TYRE_COLORS
 } from '../art/chibiCarSvg.js';
@@ -22,7 +22,7 @@ import { IncidentCutawayRenderer } from '../art/incidentCutaway.js';
 import { renderLivePitStopSVG } from '../art/pitStopSvg.js';
 import { getCircuitTheme } from '../data/circuitThemes.js';
 import { renderChibiDriverPortraitSVG } from '../art/chibiPortraitSvg.js';
-import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230';
+import { renderQuickSetupPanelHTML, bindQuickSetupPanelEvents } from './quickSetupPanel.js?v=20261230d';
 import { sfx } from '../art/audio.js';
 
 export function mountRaceWeekend(rootContainer, state, actions) {

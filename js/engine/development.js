@@ -5,14 +5,21 @@ import { FACILITIES_DATA } from '../data/sponsors.js';
 import {
   UPGRADE_COMPONENTS, createEmptyUpgradesState,
   findUpgradeOption, getComponentHighestStage,
-  evaluateCarSetupSynergy
-} from '../data/upgrades.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
+  evaluateCarSetupSynergy, getRandomRollRange, rollRandomUpgradeStats
+} from '../data/upgrades.js?v=20261230d';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import { recordSpend } from './finance.js';
 
 export function ensureUpgradesState(state) {
   if (!state.playerTeam.upgrades) {
     state.playerTeam.upgrades = createEmptyUpgradesState();
+  }
+  for (const comp of UPGRADE_COMPONENTS) {
+    if (!state.playerTeam.upgrades[comp.id]) {
+      state.playerTeam.upgrades[comp.id] = { unlocked: [], equipped: null, customRolls: {} };
+    } else if (!state.playerTeam.upgrades[comp.id].customRolls) {
+      state.playerTeam.upgrades[comp.id].customRolls = {};
+    }
   }
   return state.playerTeam.upgrades;
 }
@@ -22,11 +29,11 @@ export function getMaxConcurrentProjects(state) {
 }
 
 export function getUpgradeOptionPreview(state, compId, optId) {
-  const found = findUpgradeOption(compId, optId);
+  const upgrades = ensureUpgradesState(state);
+  const found = findUpgradeOption(compId, optId, upgrades);
   if (!found) return null;
   const { comp, stage, opt } = found;
-  const upgrades = ensureUpgradesState(state);
-  const rec = upgrades[compId] || { unlocked: [], equipped: null };
+  const rec = upgrades[compId] || { unlocked: [], equipped: null, customRolls: {} };
   const eng = getEngineerByRole(state, comp.engineerRole);
   const wtLvl = state.facilities.windTunnel || 1;
 
@@ -35,11 +42,21 @@ export function getUpgradeOptionPreview(state, compId, optId) {
   const cost = +(opt.cost * engDiscount).toFixed(2);
   const totalRaces = (eng && eng.stars >= 4) ? 1 : opt.races;
 
-  // Wind tunnel scales bonuses cleanly (shown & applied to base stats on unlock)
+  const isRandom = Boolean(opt.isRandom);
+  const rollInfo = isRandom ? (rec.customRolls?.[optId] || null) : null;
+  const rollRange = isRandom ? getRandomRollRange(stage, eng?.rating || 68, wtLvl) : null;
+
+  // Fixed options scale cleanly with Wind Tunnel; random options already include engRating & wtLvl in rollInfo.bonuses!
   const wtMult = 1 + (wtLvl - 1) * 0.10;
   const scaledBonuses = {};
-  for (const [k, v] of Object.entries(opt.bonuses || {})) {
-    scaledBonuses[k] = Math.round(v * wtMult);
+  if (isRandom) {
+    for (const [k, v] of Object.entries(rollInfo?.bonuses || {})) {
+      scaledBonuses[k] = v;
+    }
+  } else {
+    for (const [k, v] of Object.entries(opt.bonuses || {})) {
+      scaledBonuses[k] = Math.round(v * wtMult);
+    }
   }
 
   const highestStage = getComponentHighestStage(upgrades, compId);
@@ -48,6 +65,7 @@ export function getUpgradeOptionPreview(state, compId, optId) {
   const isInProgress = state.activeProjects.some(p => p.compId === compId && p.optId === optId);
   const compBusy = state.activeProjects.some(p => p.compId === compId);
   const stageUnlocked = stage <= highestStage + 1;
+  const canReroll = isRandom && isUnlocked && !isInProgress && !compBusy;
 
   return {
     comp,
@@ -57,6 +75,10 @@ export function getUpgradeOptionPreview(state, compId, optId) {
     cost,
     totalRaces,
     scaledBonuses,
+    isRandom,
+    rollInfo,
+    rollRange,
+    canReroll,
     isUnlocked,
     isEquipped,
     isInProgress,
@@ -68,7 +90,7 @@ export function getUpgradeOptionPreview(state, compId, optId) {
 export function startUpgradeProject(state, compId, optId) {
   const prev = getUpgradeOptionPreview(state, compId, optId);
   if (!prev) return { ok: false, msg: '找不到此升級項目' };
-  if (prev.isUnlocked) return { ok: false, msg: '此升級已完成解鎖，可直接點擊換裝！' };
+  if (prev.isUnlocked && !prev.isRandom) return { ok: false, msg: '此升級已完成解鎖，可直接點擊換裝！' };
   if (!prev.stageUnlocked) return { ok: false, msg: `請先完成「${prev.comp.name}」階段 ${prev.stage - 1} 的任一取向升級！` };
   if (prev.compBusy) return { ok: false, msg: `「${prev.comp.name}」已有進行中的研發專案！` };
 
@@ -77,10 +99,11 @@ export function startUpgradeProject(state, compId, optId) {
     return { ok: false, msg: `同時最多進行 ${maxSlots} 項研發（升級風洞 Lv.3 解鎖第 3 槽）` };
   }
 
+  const isReroll = Boolean(prev.isRandom && prev.isUnlocked);
   const spendRes = recordSpend(
     state,
     prev.cost,
-    `研發 ${prev.comp.name} S${prev.stage}：${prev.opt.name}`,
+    `${isReroll ? '刷新特研' : '研發'} ${prev.comp.name} S${prev.stage}：${prev.opt.name}`,
     true
   );
 
@@ -89,10 +112,12 @@ export function startUpgradeProject(state, compId, optId) {
     compId,
     optId,
     stage: prev.stage,
-    partName: `${prev.comp.name} S${prev.stage}・${prev.opt.name}`,
+    isRandom: Boolean(prev.isRandom),
+    isReroll,
+    partName: `${prev.comp.name} S${prev.stage}・${prev.opt.name}${isReroll ? '（刷新）' : ''}`,
     visualSlot: prev.comp.visualSlot || null,
     visualId: prev.opt.visualId || null,
-    tag: prev.opt.tag,
+    tag: isReroll ? '🎲 刷新性能' : prev.opt.tag,
     totalRaces: prev.totalRaces,
     remainingRaces: prev.totalRaces,
     cost: prev.cost
@@ -101,7 +126,9 @@ export function startUpgradeProject(state, compId, optId) {
   saveGameState(state);
   return {
     ok: true,
-    msg: `已啟動【${prev.comp.name} 階段${prev.stage}】${prev.opt.name}（${prev.totalRaces} 站後完工）`,
+    msg: isReroll
+      ? `🎲 已啟動【${prev.comp.name} S${prev.stage}】重新隨機特研（由 ${prev.eng?.name || '主管'} 操刀，${prev.totalRaces} 站後刷新性能）`
+      : `已啟動【${prev.comp.name} 階段${prev.stage}】${prev.opt.name}（${prev.totalRaces} 站後完工）`,
     capWarning: spendRes.capWarning
   };
 }
@@ -112,7 +139,7 @@ export function equipUnlockedUpgrade(state, compId, optId) {
   if (!rec || !rec.unlocked.includes(optId)) {
     return { ok: false, msg: '此取向尚未研發解鎖！' };
   }
-  const found = findUpgradeOption(compId, optId);
+  const found = findUpgradeOption(compId, optId, upgrades);
   if (!found) return { ok: false, msg: '無效的升級項目' };
 
   rec.equipped = optId;
@@ -131,23 +158,43 @@ export function tickDevelopmentAfterRace(state) {
   for (const proj of state.activeProjects) {
     proj.remainingRaces -= 1;
     if (proj.remainingRaces <= 0) {
-      // Handle new 6-component branching upgrade project
+      // Handle new 6-component branching + random experimental upgrade project
       if (proj.compId && proj.optId) {
-        const found = findUpgradeOption(proj.compId, proj.optId);
+        const found = findUpgradeOption(proj.compId, proj.optId, upgrades);
         if (found) {
           const rec = upgrades[proj.compId];
-          if (!rec.unlocked.includes(proj.optId)) {
+          if (!rec.customRolls) rec.customRolls = {};
+          const wasUnlocked = rec.unlocked.includes(proj.optId);
+          if (!wasUnlocked) {
             rec.unlocked.push(proj.optId);
           }
+
+          let unlockedPartDesc = `${found.opt.name}（${found.opt.tag}）`;
+          let finalVisualId = found.opt.visualId;
+
+          // If Random Experimental Component: roll fresh performance based on CURRENT Department Head's rating!
+          if (found.opt.isRandom) {
+            const curEng = getEngineerByRole(state, found.comp.engineerRole);
+            const wtLvl = state.facilities.windTunnel || 1;
+            const prevRoll = rec.customRolls[proj.optId];
+            const rolled = rollRandomUpgradeStats(found.comp, found.stage, found.opt, curEng, wtLvl);
+            rolled.rollCount = (prevRoll?.rollCount || 0) + 1;
+            rec.customRolls[proj.optId] = rolled;
+            finalVisualId = rolled.visualId || finalVisualId;
+            unlockedPartDesc = prevRoll
+              ? `🎲 特研刷新第${rolled.rollCount}次：${prevRoll.totalPts}pt → ${rolled.totalPts}pt【${rolled.gradeLabel}】（${rolled.rolledBy} ${rolled.engRating}分）`
+              : `🎲 特研完工：${rolled.totalPts}pt【${rolled.gradeLabel}】（${rolled.rolledBy} ${rolled.engRating}分）`;
+          }
+
           rec.equipped = proj.optId;
 
           // Update visual part silhouette immediately!
-          if (found.comp.visualSlot && found.opt.visualId) {
-            state.playerTeam.bodyParts[found.comp.visualSlot] = found.opt.visualId;
+          if (found.comp.visualSlot && finalVisualId) {
+            state.playerTeam.bodyParts[found.comp.visualSlot] = finalVisualId;
           }
 
-          // Also add small permanent engineering mastery (+1~+2) to matching base stat (scaled by Wind Tunnel)
-          const wtBonus = (state.facilities.windTunnel || 1) >= 3 ? 2 : 1;
+          // Permanent engineering mastery (+1~+2 on first unlock; +1 on re-roll capped softly)
+          const wtBonus = wasUnlocked ? 1 : ((state.facilities.windTunnel || 1) >= 3 ? 2 : 1);
           const baseStatMap = {
             chassis: 'chassis',
             frontWing: 'aero',
@@ -164,7 +211,7 @@ export function tickDevelopmentAfterRace(state) {
             gain: wtBonus,
             failed: false,
             newVal: `S${found.stage}`,
-            unlockedPart: `${found.opt.name}（${found.opt.tag}）`
+            unlockedPart: unlockedPartDesc
           });
         }
       } else if (proj.part && state.playerTeam.stats[proj.part] !== undefined) {
@@ -279,7 +326,7 @@ function buildDirectionalLoadout(upgrades, direction, circuit = null) {
     let bestOptId = unlocked[0];
     let bestScore = -Infinity;
     for (const optId of unlocked) {
-      const found = findUpgradeOption(comp.id, optId);
+      const found = findUpgradeOption(comp.id, optId, upgrades);
       if (!found) continue;
       const sc = scoreOptionForDirection(found, direction, circuit);
       if (sc > bestScore) {
@@ -301,7 +348,11 @@ function evaluateLoadoutForCircuit(state, loadout, circuit) {
     const rec = upgrades[comp.id] || { unlocked: [], equipped: null };
     const nextEq = loadout[comp.id] !== undefined ? loadout[comp.id] : rec.equipped;
     if (nextEq !== rec.equipped) changedCount++;
-    simUpgrades[comp.id] = { unlocked: [...(rec.unlocked || [])], equipped: nextEq };
+    simUpgrades[comp.id] = {
+      unlocked: [...(rec.unlocked || [])],
+      equipped: nextEq,
+      customRolls: rec.customRolls || {}
+    };
   }
 
   const simTeam = { ...state.playerTeam, upgrades: simUpgrades };
@@ -377,7 +428,7 @@ export function applyQuickSetupPreset(state, presetId, circuit) {
     if (!rec || !targetOptId || !rec.unlocked.includes(targetOptId)) continue;
     if (rec.equipped !== targetOptId) {
       rec.equipped = targetOptId;
-      const found = findUpgradeOption(comp.id, targetOptId);
+      const found = findUpgradeOption(comp.id, targetOptId, upgrades);
       if (found) {
         if (found.comp.visualSlot && found.opt.visualId) {
           state.playerTeam.bodyParts[found.comp.visualSlot] = found.opt.visualId;

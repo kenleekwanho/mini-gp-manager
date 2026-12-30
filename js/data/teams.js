@@ -1,5 +1,5 @@
 // 10 支現實風格對手車隊 + 可研發解鎖之賽車組件（影響造型與六維工程能力）
-import { getEquippedUpgradeBonuses } from './upgrades.js';
+import { getEquippedUpgradeBonuses } from './upgrades.js?v=20261230d';
 
 export const LIVERY_PATTERNS = [
   { id: 'stripes', name: '經典條紋' },

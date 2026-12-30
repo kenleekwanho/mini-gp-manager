@@ -2,8 +2,8 @@
 
 import {
   RIVAL_TEAMS, STARTER_BODY_PARTS, STARTER_UNLOCKED_PARTS, getTeamPerformanceMetrics
-} from './data/teams.js';
-import { createEmptyUpgradesState } from './data/upgrades.js';
+} from './data/teams.js?v=20261230d';
+import { createEmptyUpgradesState } from './data/upgrades.js?v=20261230d';
 import { DRIVERS_DATA, getDriverOverall } from './data/drivers.js';
 import { ENGINEERS_POOL } from './data/engineers.js';
 import { getCalendarCircuits, CIRCUITS } from './data/circuits.js';

@@ -3,9 +3,9 @@
 import {
   SETUP_PRESETS, getUnlockedUpgradeStats, previewQuickSetupPreset,
   applyQuickSetupPreset, equipUnlockedUpgrade, ensureUpgradesState
-} from '../engine/development.js?v=20261230';
-import { UPGRADE_COMPONENTS, findUpgradeOption, evaluateCarSetupSynergy } from '../data/upgrades.js';
-import { getTeamPerformanceMetrics } from '../data/teams.js';
+} from '../engine/development.js?v=20261230d';
+import { UPGRADE_COMPONENTS, findUpgradeOption, evaluateCarSetupSynergy } from '../data/upgrades.js?v=20261230d';
+import { getTeamPerformanceMetrics } from '../data/teams.js?v=20261230d';
 import { sfx } from '../art/audio.js';
 
 // Remembers expanded state of the 6-part fine-tune drawer across re-renders
@@ -132,7 +132,7 @@ export function renderQuickSetupPanelHTML(state, circuit, contextKey = 'dashboar
                 <span class="qs-part-label">${comp.icon}${comp.name}</span>
                 <div class="qs-part-chips">
                   ${unlockedList.length === 0 ? `<span class="text-dim" style="font-size:9.5px;">尚未研發</span>` : unlockedList.map(optId => {
-                    const found = findUpgradeOption(comp.id, optId);
+                    const found = findUpgradeOption(comp.id, optId, upgrades);
                     if (!found) return '';
                     const eq = rec.equipped === optId;
                     const shortTag = (found.opt.tag || '').split(' ')[0] || '';
