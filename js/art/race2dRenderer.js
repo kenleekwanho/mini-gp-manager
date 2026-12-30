@@ -579,20 +579,10 @@ export class Race2DRenderer {
 
   getCarWorldTransform(car) {
     if (car.inPit) {
-      // Visually glide into assigned Pit Stall along the Pit Lane, PARK during tyre change, then accelerate out!
-      const frac = this.getPitProgressFrac(car);
-      const stallIdx = car.isPlayer ? (car.playerSlot === 1 ? 1 : -1) : ((car.gridPos % 5) - 2);
-      const stallProgOffset = stallIdx * 0.008;
-      let laneProg;
-      if (frac < 0.20) {
-        const t = frac / 0.20;
-        laneProg = -0.036 + (0.036 + stallProgOffset) * (1 - (1 - t) * (1 - t));
-      } else if (frac <= 0.78) {
-        laneProg = stallProgOffset; // Parked stationary in pit box while pit crew works!
-      } else {
-        const t = (frac - 0.78) / 0.22;
-        laneProg = stallProgOffset + (0.042 - stallProgOffset) * (t * t);
-      }
+      // Visually glide into assigned Pit Stall along the Pit Lane using the EXACT same progress curve as RaceSimulator!
+      const { frac, laneProg } = this.sim.getPitLaneOffset
+        ? this.sim.getPitLaneOffset(car)
+        : { frac: this.getPitProgressFrac(car), laneProg: 0.018 };
       const sp = this.sampleWorld(((laneProg % 1) + 1) % 1);
       const lanePx = this.pitSide * 66;
       const nx = -Math.sin(sp.angle);
@@ -2643,7 +2633,8 @@ export class Race2DRenderer {
     // Floating Driver Tag & Q版 Emotion Bubble
     ctx.save();
     ctx.translate(base.x, base.y - (car.inPit ? 46 : 34));
-    const label = car.inPit ? `🔧 ${car.code} PIT` : `P${car.pos} ${car.code}`;
+    const lapTag = (!car.inPit && car.lapsDown >= 1) ? ` -${car.lapsDown}L` : '';
+    const label = car.inPit ? `🔧 ${car.code} PIT` : `P${car.pos} ${car.code}${lapTag}`;
     ctx.font = '900 9.5px monospace';
     const tw = ctx.measureText(label).width + 10;
     ctx.fillStyle = car.inPit ? 'rgba(255, 159, 28, 0.94)' : (car.isPlayer ? 'rgba(9, 13, 22, 0.94)' : 'rgba(15, 23, 42, 0.84)');

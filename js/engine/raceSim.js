@@ -240,14 +240,17 @@ export class RaceSimulator {
         team: entry.team,
 
         // Race position & kinematics (progress in laps, e.g. 0.0 -> totalLaps)
-        // Driver's 6th attribute (starts 反應) affects Lap 1 launch burst!
+        // Exact grid spacing synced 1:1 with visual positions; driver.starts applies as real Lap-1 launch acceleration!
         gridPos: idx + 1,
         pos: idx + 1,
-        progress: -0.006 * idx - 0.002 + (((entry.driver.starts ?? 80) - 80) * 0.00018),
+        progress: -0.0055 * idx - 0.002,
         lap: 1,
         speedLapsPerSec: 1 / circuit.baseLapSec,
-        gapToLeader: idx * 0.25,
-        gapAhead: idx === 0 ? 0 : 0.25,
+        gapToLeader: 0,
+        gapAhead: 0,
+        lapsDown: 0,
+        lapsBehindAhead: 0,
+        canPassAhead: false,
         laneOffset: (idx % 2 === 0 ? -0.58 : 0.58), // Staggered 2-column grid start -> smooth overtaking lanes!
         targetLane: (idx % 2 === 0 ? -0.45 : 0.45),
 
@@ -269,6 +272,9 @@ export class RaceSimulator {
         inPit: false,
         pitTimer: 0,
         pitTotalDuration: 0,
+        pitEnterLap: 0,
+        pitStallOffset: isPlayer ? (playerSlot === 1 ? 0.003 : -0.003) : (((idx + 1) % 5) - 2) * 0.0025,
+        outLapWarmupSec: 0,
         doubleStackWait: 0,
 
         // Undercut / Overcut tracking
@@ -278,8 +284,9 @@ export class RaceSimulator {
         lastLapStartTime: 0,
         bestLapTime: Infinity,
 
-        // AI planned stint
-        aiTargetPitLap: this.planAIFirstPitLap(startTyre),
+        // AI planned stint & realistic strategy archetype (undercut / standard / overcut)
+        aiStrategyType: idx % 3 === 0 ? 'undercut' : (idx % 3 === 1 ? 'standard' : 'overcut'),
+        aiTargetPitLap: this.planAIFirstPitLap(startTyre, idx % 3 === 0 ? 'undercut' : (idx % 3 === 1 ? 'standard' : 'overcut')),
         aiReactCooldown: 0,
 
         // Status & Chibi Bubble
@@ -297,6 +304,7 @@ export class RaceSimulator {
       };
     });
 
+    this.sortStandings();
     this.pushRadio(`🚦 ${circuit.name} 五紅燈熄滅！全力衝刺！`, 'info');
   }
 
@@ -308,10 +316,33 @@ export class RaceSimulator {
     return Math.random() < 0.5 ? 'H' : 'M';
   }
 
-  planAIFirstPitLap(tyre) {
-    const est = estimateTyreLaps(tyre, this.circuit, 82, 82);
-    const ideal = Math.min(this.totalLaps - 5, Math.max(6, Math.round(est * (0.78 + Math.random() * 0.2))));
+  planAIFirstPitLap(tyre, strategyType = 'standard') {
+    const est = estimateTyreLaps(tyre, this.circuit, 80, 80);
+    // Undercut AI pits earlier (~74-86%), Standard ~88-100%, Overcut stretches past cliff (~102-116%)!
+    const mult = strategyType === 'undercut'
+      ? (0.74 + Math.random() * 0.12)
+      : strategyType === 'overcut'
+        ? (1.02 + Math.random() * 0.14)
+        : (0.88 + Math.random() * 0.12);
+    const ideal = Math.min(this.totalLaps - 4, Math.max(5, Math.round(est * mult)));
     return ideal;
+  }
+
+  // Exact shared piecewise pit-lane progress curve (used by BOTH RaceSimulator and Race2DRenderer!)
+  getPitLaneOffset(car) {
+    const frac = Math.max(0, Math.min(1, 1 - (car.pitTimer / Math.max(0.1, car.pitTotalDuration || 18))));
+    const stallProg = 0.018 + (car.pitStallOffset || 0);
+    let laneProg;
+    if (frac < 0.20) {
+      const t = frac / 0.20;
+      laneProg = 0.002 + (stallProg - 0.002) * (1 - (1 - t) * (1 - t));
+    } else if (frac <= 0.78) {
+      laneProg = stallProg; // Parked stationary in pit box during tyre change
+    } else {
+      const t = (frac - 0.78) / 0.22;
+      laneProg = stallProg + (0.042 - stallProg) * (t * t);
+    }
+    return { frac, laneProg };
   }
 
   pushRadio(text, level = 'info', quickAction = null) {
@@ -475,7 +506,8 @@ export class RaceSimulator {
     if (car.unservedPenaltySec > 0) pitLoss += car.unservedPenaltySec;
     if (car.wingDamaged) pitLoss += 4.5;
 
-    const lossLaps = pitLoss / this.circuit.baseLapSec;
+    const refLapSec = (!car.inPit && car.speedLapsPerSec > 0) ? (1 / car.speedLapsPerSec) : this.circuit.baseLapSec;
+    const lossLaps = pitLoss / refLapSec;
     // Project progress after pitting at end of current lap (or immediate relative gap)
     const projectedProg = car.progress - lossLaps;
     const activeOthers = this.cars.filter(c => !c.dnf && c.id !== car.id);
@@ -485,7 +517,7 @@ export class RaceSimulator {
     const predictedPos = ahead.length + 1;
     const carAhead = ahead[0] || null;
     const carBehind = behind[0] || null;
-    const gapToAheadSec = carAhead ? +((carAhead.progress - projectedProg) * this.circuit.baseLapSec).toFixed(1) : null;
+    const gapToAheadSec = carAhead ? +((carAhead.progress - projectedProg) * refLapSec).toFixed(1) : null;
     const inTraffic = gapToAheadSec !== null && gapToAheadSec < 1.8;
 
     return {
@@ -536,12 +568,13 @@ export class RaceSimulator {
 
       if (car.bubbleTimer > 0) car.bubbleTimer = Math.max(0, car.bubbleTimer - dtRaceSec);
       if (car.yieldingToTeammate > 0) car.yieldingToTeammate = Math.max(0, car.yieldingToTeammate - dtRaceSec);
+      if (car.outLapWarmupSec > 0) car.outLapWarmupSec = Math.max(0, car.outLapWarmupSec - dtRaceSec);
 
-      // Handle pit stop duration
+      // Handle pit stop duration (progress 1:1 synced with 2.5D pit-lane animation!)
       if (car.inPit) {
         car.pitTimer -= dtRaceSec;
-        // Move slowly through pit lane visually
-        car.progress += (0.04 / Math.max(1, car.pitTotalDuration)) * dtRaceSec;
+        const { laneProg } = this.getPitLaneOffset(car);
+        car.progress = car.pitEnterLap + laneProg;
         if (car.pitTimer <= 0) {
           this.completePitStop(car);
         }
@@ -557,6 +590,7 @@ export class RaceSimulator {
 
       // Calculate instantaneous lap time
       const carAhead = i > 0 ? this.cars[i - 1] : null;
+      car.canPassAhead = false;
       const lapTimeSec = this.computeCarLapTime(car, carAhead, dtRaceSec);
       const speed = 1 / lapTimeSec;
       car.speedLapsPerSec = speed;
@@ -564,7 +598,7 @@ export class RaceSimulator {
       const prevLapInt = Math.floor(car.progress);
       let nextProg = car.progress + speed * dtRaceSec;
 
-      // Safety Car bunching cap: cannot overtake car ahead or SC
+      // Safety Car / Yellow bunching & GREEN dirty-air bumper cap (prevents overlapping cars when NOT overtaking!)
       if (this.flag === 'SC') {
         if (i === 0) {
           nextProg = Math.min(nextProg, this.scProgress - 0.022);
@@ -572,12 +606,19 @@ export class RaceSimulator {
           nextProg = Math.min(nextProg, carAhead.progress - 0.014);
         }
       } else if (this.flag === 'YELLOW' && carAhead && !carAhead.inPit && !carAhead.dnf) {
-        nextProg = Math.min(nextProg, carAhead.progress - 0.005);
+        nextProg = Math.min(nextProg, carAhead.progress - 0.0055);
+      } else if (this.flag === 'GREEN' && carAhead && !carAhead.inPit && !carAhead.dnf && !carAhead.finishedRace && !car.canPassAhead) {
+        // Minimum physical nose-to-tail spacing (~0.32s / ~1 car length) when held up in dirty air!
+        const minFollowLaps = Math.max(0.0038, 0.32 * speed);
+        if (carAhead.progress - nextProg < minFollowLaps && carAhead.progress > car.progress) {
+          nextProg = Math.max(car.progress, carAhead.progress - minFollowLaps);
+        }
       }
 
       // Check Pit Entry near lap line (progress crosses integer boundary while pitQueued)
       const nextLapInt = Math.floor(nextProg);
       if (car.pitQueued && nextLapInt > prevLapInt && nextLapInt < this.totalLaps) {
+        car.pitEnterLap = nextLapInt;
         this.enterPitLane(car);
         car.progress = nextLapInt + 0.002;
         continue;
@@ -585,14 +626,14 @@ export class RaceSimulator {
 
       car.progress = nextProg;
 
-      // Smooth Lateral Lane Shifting for realistic side-by-side overtaking in 2D Scenic View!
+      // Smooth Lateral Lane Shifting for realistic side-by-side overtaking in 2.5D Scenic View!
       if (car.yieldingToTeammate > 0) {
         car.targetLane = 0.82;
-      } else if (carAhead && !carAhead.inPit && !carAhead.dnf) {
-        const gapSec = (carAhead.progress - car.progress) * this.circuit.baseLapSec;
+      } else if (carAhead && !carAhead.inPit && !carAhead.dnf && !carAhead.finishedRace) {
+        const gapSec = (carAhead.progress - car.progress) / Math.max(1e-5, speed);
         if (gapSec > 0 && gapSec < 1.35) {
           // Pull cleanly to the opposite side of the car ahead to attack wheel-to-wheel!
-          car.targetLane = (carAhead.laneOffset >= 0) ? -0.68 : 0.68;
+          car.targetLane = (carAhead.laneOffset >= 0) ? -0.72 : 0.72;
         } else {
           // Gently drift back toward natural racing line
           car.targetLane = ((car.gridPos % 3) - 1) * 0.22;
@@ -600,7 +641,8 @@ export class RaceSimulator {
       } else {
         car.targetLane = 0;
       }
-      car.laneOffset += (car.targetLane - car.laneOffset) * Math.min(1, dtRaceSec * 0.22);
+      const steerRate = car.canPassAhead ? 0.95 : 0.32;
+      car.laneOffset += (car.targetLane - car.laneOffset) * Math.min(1, dtRaceSec * steerRate);
 
       // Lap completion tracking
       if (nextLapInt > prevLapInt && nextLapInt >= 1) {
@@ -639,11 +681,25 @@ export class RaceSimulator {
     const synergy = evaluateCarSetupSynergy(car.team, this.circuit, m);
     let lapTime = this.circuit.baseLapSec + (88 - (carPerf * 0.62 + drvPerf * 0.38)) * 0.145 + synergy.lapDeltaSec;
 
-    // Amplified F1 Tyre Pace Model: Compound Speed + Fresh-Tyre Peak Grip + Progressive Degradation + Steep Tyre Cliff (< 32%)
+    // Lap-1 Grid Launch Reaction (driver.starts) during opening 5.5s off the line!
+    if (this.raceTime < 5.5 && this.flag === 'GREEN') {
+      lapTime -= (((car.driver.starts ?? 80) - 80) * 0.11);
+    }
+
+    // Amplified F1 Tyre Pace Model (100% consistent across ALL 22 cars!):
+    // Compound Speed + Fresh-Tyre Peak Grip + Progressive Degradation + Steep Tyre Cliff (< 32%)
     const spec = TYRE_SPECS[car.tyre];
     const tyreFx = getTyrePaceEffect(car.tyre, car.tyreLife);
     lapTime += tyreFx.totalDelta;
-    if (tyreFx.inCliff && car.isPlayer && car.tyreLife < 26 && car.bubbleTimer <= 0) {
+
+    // Out-lap thermal window after pit stop (strengthens Undercut on S/M & Overcut vs cold H!)
+    if (car.pitCount > 0 && car.outLapWarmupSec > 0) {
+      if (car.tyre === 'S') lapTime -= 0.42;
+      else if (car.tyre === 'M') lapTime -= 0.24;
+      else if (car.tyre === 'H') lapTime += 0.55;
+    }
+
+    if (tyreFx.inCliff && car.tyreLife < 28 && car.bubbleTimer <= 0) {
       this.setBubble(car, '💦', 6);
     }
 
@@ -695,28 +751,32 @@ export class RaceSimulator {
 
     // Dirty Air / Traffic & DRS Overtaking
     car.drsActive = false;
-    if (carAhead && !carAhead.inPit && !carAhead.dnf && this.flag === 'GREEN') {
-      const gapSec = (carAhead.progress - car.progress) * this.circuit.baseLapSec;
-      if (gapSec > 0 && gapSec < 1.15) {
+    if (carAhead && !carAhead.inPit && !carAhead.dnf && !carAhead.finishedRace && this.flag === 'GREEN') {
+      const refLap = 1 / (car.speedLapsPerSec || (1 / this.circuit.baseLapSec));
+      const gapSec = (carAhead.progress - car.progress) * refLap;
+      if (gapSec > 0 && gapSec < 1.25) {
         // DRS available from lap 2+ on dry track (boosted by car aero efficiency!)
-        if (car.lap >= 2 && this.wetness < 20 && gapSec < 0.98) {
+        if (car.lap >= 2 && this.wetness < 20 && gapSec < 1.0) {
           car.drsActive = true;
           lapTime -= 0.32 + (m.aeroEff / 100) * 0.14;
         }
         // Dirty air resistance if not decisively faster (fresh tyres & softer compounds slice through worn defenders!)
         const carAheadBase = 1 / (carAhead.speedLapsPerSec || (1 / this.circuit.baseLapSec));
         const racecraftEdge = (car.driver.racecraft - carAhead.driver.racecraft) * 0.018;
-        const lifeAdvantage = Math.max(0, (car.tyreLife - carAhead.tyreLife) * 0.016);
+        const lifeAdvantage = Math.max(0, (car.tyreLife - carAhead.tyreLife) * 0.018);
         const compoundRank = { S: 3, M: 2, H: 1, I: 2, W: 1 };
-        const softBonus = (TYRE_SPECS[car.tyre].dry && TYRE_SPECS[carAhead.tyre].dry && (compoundRank[car.tyre] || 1) > (compoundRank[carAhead.tyre] || 1)) ? 0.38 : 0;
+        const softBonus = (TYRE_SPECS[car.tyre].dry && TYRE_SPECS[carAhead.tyre].dry && (compoundRank[car.tyre] || 1) > (compoundRank[carAhead.tyre] || 1)) ? 0.42 : 0;
         const speedDelta = (carAheadBase - lapTime) + racecraftEdge + lifeAdvantage + softBonus;
         const passThreshold = 0.28 + this.circuit.overtakeDiff * 0.72;
         if (speedDelta < passThreshold) {
-          // Held up in traffic! (This makes Undercut into clean air super rewarding!)
-          lapTime = Math.max(lapTime, carAheadBase + 0.04);
+          // Held up in traffic! (Makes Undercut into clean air & Overcut trapping rival in traffic super rewarding!)
+          car.canPassAhead = false;
+          lapTime = Math.max(lapTime, carAheadBase + 0.05);
           if (car.isPlayer && gapSec < 0.65 && car.bubbleTimer <= 0 && Math.random() < 0.04) {
             this.setBubble(car, '😤', 4.5);
           }
+        } else {
+          car.canPassAhead = true;
         }
       }
     }
@@ -893,6 +953,7 @@ export class RaceSimulator {
     car.tyreLife = 100;
     car.pitCount += 1;
     car.inPit = false;
+    car.outLapWarmupSec = 36; // Fresh out-lap peak grip window (S/M) or cold warm-up (H)
     car.pitNextTyre = null;
     car.pitOldTyre = null;
     car.pitMishapLabel = null;
@@ -967,12 +1028,36 @@ export class RaceSimulator {
   }
 
   runAIStrategy(car, dtRaceSec) {
+    const spec = TYRE_SPECS[car.tyre];
+    const lapsLeft = this.totalLaps - car.lap;
+    const strat = car.aiStrategyType || 'standard';
+
+    // Continuous AI Pace & ERS micro-management (matches real F1 Undercut out-lap push & Overcut clean-air push!)
+    if (this.flag === 'SC' || this.flag === 'VSC') {
+      car.paceMode = 'conserve';
+      car.ersMode = 'harvest';
+    } else if (car.pitCount > 0 && car.outLapWarmupSec > 0 && car.tyreLife > 80) {
+      // Aggressive Out-Lap push on fresh tyres to execute UNDERCUT!
+      car.paceMode = 'push';
+      car.ersMode = car.ers > 22 ? 'overtake' : 'balanced';
+    } else if (car.rivalsWhoPittedAhead?.length > 0 && car.tyreLife > 38 && strat === 'overcut') {
+      // Rival ahead pitted early -> Overcut AI pushes hard in clean air!
+      car.paceMode = 'push';
+      car.ersMode = car.ers > 26 ? 'overtake' : 'balanced';
+    } else if (car.tyreLife < 32) {
+      car.paceMode = 'conserve';
+      car.ersMode = car.ers < 38 ? 'harvest' : 'balanced';
+    } else if (car.gapAhead > 0 && car.gapAhead < 1.1 && car.ers > 42 && car.tyreLife > 42) {
+      car.paceMode = 'push';
+      car.ersMode = 'overtake';
+    } else {
+      car.paceMode = 'standard';
+      car.ersMode = car.ers < 30 ? 'harvest' : 'balanced';
+    }
+
     if (car.pitQueued || car.inPit || car.lap >= this.totalLaps - 1) return;
     car.aiReactCooldown = Math.max(0, car.aiReactCooldown - dtRaceSec);
     if (car.aiReactCooldown > 0) return;
-
-    const spec = TYRE_SPECS[car.tyre];
-    const lapsLeft = this.totalLaps - car.lap;
 
     // 1. Urgent weather switch!
     if (this.wetness >= 64 && car.tyre !== 'W') {
@@ -1004,22 +1089,14 @@ export class RaceSimulator {
       }
     }
 
-    // 3. Standard tyre wear / wing damage repair / planned pit lap
+    // 3. Varied realistic pit thresholds so AI cars actually experience fresh vs worn vs tyre-cliff battles!
+    // Undercut AI pits early (~40%), Standard (~31%), Overcut stretches into the cliff (~22%)!
+    const pitLifeThreshold = strat === 'undercut' ? 40 : strat === 'overcut' ? 22 : 31;
     const mustSatisfyTwoCompound = !this.wetRaceOccurred && car.usedDryCompounds.length < 2 && lapsLeft <= 4;
-    if (car.wingDamaged || car.tyreLife < 35 || (car.pitCount === 0 && car.lap >= car.aiTargetPitLap) || mustSatisfyTwoCompound) {
+    if (car.wingDamaged || car.tyreLife < pitLifeThreshold || (car.pitCount === 0 && car.lap >= car.aiTargetPitLap && car.tyreLife < 54) || mustSatisfyTwoCompound) {
       car.pitQueued = true;
       car.pitNextTyre = this.pickAIDryNextTyre(car, lapsLeft);
       car.aiReactCooldown = 55;
-    }
-
-    // AI pace & ERS micro-management
-    if (car.tyreLife < 40) car.paceMode = 'conserve';
-    else if (car.gapAhead < 1.0 && car.ers > 45) {
-      car.paceMode = 'push';
-      car.ersMode = 'overtake';
-    } else {
-      car.paceMode = 'standard';
-      car.ersMode = car.ers < 30 ? 'harvest' : 'balanced';
     }
   }
 
@@ -1770,16 +1847,42 @@ export class RaceSimulator {
     });
 
     const leader = this.cars[0];
+    const baseSpeed = 1 / this.circuit.baseLapSec;
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
       c.pos = i + 1;
       if (i === 0 || c.dnf) {
         c.gapToLeader = 0;
         c.gapAhead = 0;
+        c.lapsDown = 0;
+        c.lapsBehindAhead = 0;
       } else {
         const prev = this.cars[i - 1];
-        c.gapToLeader = Math.max(0, (leader.progress - c.progress) * this.circuit.baseLapSec);
-        c.gapAhead = Math.max(0, (prev.progress - c.progress) * this.circuit.baseLapSec);
+        const cSpeed = (!c.inPit && c.speedLapsPerSec > 0) ? c.speedLapsPerSec : baseSpeed;
+        const pSpeed = (!prev.inPit && prev.speedLapsPerSec > 0) ? prev.speedLapsPerSec : baseSpeed;
+        const lSpeed = (!leader.inPit && leader.speedLapsPerSec > 0) ? leader.speedLapsPerSec : baseSpeed;
+
+        c.lapsDown = Math.floor(Math.max(0, leader.progress - c.progress));
+        c.lapsBehindAhead = Math.floor(Math.max(0, prev.progress - c.progress));
+
+        // Exact speed-accurate time gaps (matches actual on-screen arrival time in Dry, Rain, VSC, SC & Finish!)
+        if (leader.finishedRace && c.finishedRace) {
+          c.gapToLeader = Math.max(0, (c.finishTime + c.penaltySec) - (leader.finishTime + leader.penaltySec));
+        } else if (leader.finishedRace && !c.finishedRace) {
+          c.gapToLeader = Math.max(0, (this.raceTime - leader.finishTime) + Math.max(0, this.totalLaps - c.progress) / cSpeed);
+        } else {
+          const refLeaderSpeed = cSpeed * 0.55 + lSpeed * 0.45;
+          c.gapToLeader = Math.max(0, (leader.progress - c.progress) / Math.max(1e-5, refLeaderSpeed));
+        }
+
+        if (prev.finishedRace && c.finishedRace) {
+          c.gapAhead = Math.max(0, (c.finishTime + c.penaltySec) - (prev.finishTime + prev.penaltySec));
+        } else if (prev.finishedRace && !c.finishedRace) {
+          c.gapAhead = Math.max(0, (this.raceTime - prev.finishTime) + Math.max(0, this.totalLaps - c.progress) / cSpeed);
+        } else {
+          const refAheadSpeed = cSpeed * 0.65 + pSpeed * 0.35;
+          c.gapAhead = Math.max(0, (prev.progress - c.progress) / Math.max(1e-5, refAheadSpeed));
+        }
       }
     }
   }
